@@ -1,4 +1,4 @@
-"""Audio tools: volume, fades, mute, levels."""
+"""Audio tools: volume, fades, mute, levels, dynamics processing (AE 26 compatible)."""
 
 from __future__ import annotations
 
@@ -238,5 +238,215 @@ def register(mcp, helpers):
             pan = resolve._dbus.get_clip_pan(clip_id)
             side = "center" if pan == 0 else f"{'left' if pan < 0 else 'right'} ({abs(pan):.0f}%)"
             return f"Clip {clip_id} pan: {side} ({pan:+.0f})"
+        except Exception as e:
+            return f"ERROR: {e}"
+
+    # =========================================================================
+    # AE 26 Audio Effects: Gate, Compressor, Distortion
+    # =========================================================================
+
+    @mcp.tool()
+    def add_audio_gate(
+        ctx: Context,
+        clip_id: int,
+        threshold_dB: float = -18.0,
+        ratio: float = 2.0,
+        attack_ms: float = 20.0,
+        release_ms: float = 250.0,
+        range_dB: float = -24.0,
+        makeup_dB: float = 0.0,
+        detection: str = "rms"
+    ) -> str:
+        """Add audio gate effect to a clip (After Effects 26 compatible).
+
+        A gate reduces volume when signal falls below threshold - useful for
+        removing background noise between phrases.
+
+        Args:
+            clip_id: Timeline clip ID.
+            threshold_dB: Level below which gate closes (-60 to 0 dB, default -18).
+            ratio: Gate ratio (1-9000, default 2). Higher = harder gate.
+            attack_ms: Attack time in milliseconds (0.01-9000, default 20).
+            release_ms: Release time in milliseconds (0.01-9000, default 250).
+            range_dB: Max gain reduction when gate closed (-96 to 0 dB, default -24).
+            makeup_dB: Output gain compensation (0-36 dB, default 0).
+            detection: Detection mode - "peak" or "rms" (default "rms").
+        """
+        try:
+            resolve = helpers.get_resolve(ctx)
+
+            # Convert dB to linear for MLT (threshold 0-1 scale)
+            # -18 dB ≈ 0.125 linear
+            import math
+            threshold_lin = 10 ** (threshold_dB / 20.0)
+            threshold_lin = max(0.001, min(1.0, threshold_lin))
+
+            # Range: convert dB to linear ratio (0-1)
+            range_lin = 10 ** (range_dB / 20.0)
+            range_lin = max(0.0, min(1.0, range_lin))
+
+            # Makeup: convert dB to linear multiplier (1-64)
+            makeup_lin = 10 ** (makeup_dB / 20.0)
+            makeup_lin = max(1.0, min(64.0, makeup_lin))
+
+            # Add the filter
+            effect_id = resolve._dbus.add_effect(clip_id, "avfilter.agate")
+            if effect_id < 0:
+                return f"ERROR: Could not add audio gate to clip {clip_id}"
+
+            # Set parameters
+            resolve._dbus.set_effect_param(clip_id, "avfilter.agate", "av.threshold", str(threshold_lin))
+            resolve._dbus.set_effect_param(clip_id, "avfilter.agate", "av.ratio", str(ratio))
+            resolve._dbus.set_effect_param(clip_id, "avfilter.agate", "av.attack", str(attack_ms))
+            resolve._dbus.set_effect_param(clip_id, "avfilter.agate", "av.release", str(release_ms))
+            resolve._dbus.set_effect_param(clip_id, "avfilter.agate", "av.range", str(range_lin))
+            resolve._dbus.set_effect_param(clip_id, "avfilter.agate", "av.makeup", str(makeup_lin))
+            resolve._dbus.set_effect_param(clip_id, "avfilter.agate", "av.detection", detection)
+
+            return (
+                f"Added audio gate to clip {clip_id}:\n"
+                f"  Threshold: {threshold_dB:.1f} dB\n"
+                f"  Ratio: {ratio:.1f}:1\n"
+                f"  Attack: {attack_ms:.1f} ms\n"
+                f"  Release: {release_ms:.1f} ms\n"
+                f"  Range: {range_dB:.1f} dB\n"
+                f"  Makeup: {makeup_dB:.1f} dB\n"
+                f"  Detection: {detection}"
+            )
+        except Exception as e:
+            return f"ERROR: {e}"
+
+    @mcp.tool()
+    def add_audio_compressor(
+        ctx: Context,
+        clip_id: int,
+        threshold_dB: float = -18.0,
+        ratio: float = 4.0,
+        attack_ms: float = 20.0,
+        release_ms: float = 250.0,
+        knee_dB: float = 2.83,
+        makeup_dB: float = 0.0,
+        mix: float = 100.0,
+        detection: str = "rms"
+    ) -> str:
+        """Add audio compressor effect to a clip (After Effects 26 compatible).
+
+        A compressor reduces dynamic range by attenuating signals above threshold.
+        Use for evening out volume levels or adding punch.
+
+        Args:
+            clip_id: Timeline clip ID.
+            threshold_dB: Level above which compression starts (-60 to 0 dB, default -18).
+            ratio: Compression ratio (1-20, default 4). 4:1 means 4dB input = 1dB output above threshold.
+            attack_ms: Attack time in milliseconds (0.01-2000, default 20).
+            release_ms: Release time in milliseconds (0.01-9000, default 250).
+            knee_dB: Soft knee width in dB (0-8, default 2.83). Higher = gentler transition.
+            makeup_dB: Output gain compensation (0-36 dB, default 0).
+            mix: Dry/wet mix percentage (0-100, default 100). Lower = parallel compression.
+            detection: Detection mode - "peak" or "rms" (default "rms").
+        """
+        try:
+            resolve = helpers.get_resolve(ctx)
+
+            import math
+            threshold_lin = 10 ** (threshold_dB / 20.0)
+            threshold_lin = max(0.001, min(1.0, threshold_lin))
+
+            makeup_lin = 10 ** (makeup_dB / 20.0)
+            makeup_lin = max(1.0, min(64.0, makeup_lin))
+
+            # Knee: MLT uses 1-8 scale
+            knee_val = max(1.0, min(8.0, knee_dB))
+
+            # Mix: 0-1 scale
+            mix_lin = mix / 100.0
+
+            effect_id = resolve._dbus.add_effect(clip_id, "avfilter.acompressor")
+            if effect_id < 0:
+                return f"ERROR: Could not add audio compressor to clip {clip_id}"
+
+            resolve._dbus.set_effect_param(clip_id, "avfilter.acompressor", "av.threshold", str(threshold_lin))
+            resolve._dbus.set_effect_param(clip_id, "avfilter.acompressor", "av.ratio", str(ratio))
+            resolve._dbus.set_effect_param(clip_id, "avfilter.acompressor", "av.attack", str(attack_ms))
+            resolve._dbus.set_effect_param(clip_id, "avfilter.acompressor", "av.release", str(release_ms))
+            resolve._dbus.set_effect_param(clip_id, "avfilter.acompressor", "av.knee", str(knee_val))
+            resolve._dbus.set_effect_param(clip_id, "avfilter.acompressor", "av.makeup", str(makeup_lin))
+            resolve._dbus.set_effect_param(clip_id, "avfilter.acompressor", "av.mix", str(mix_lin))
+            resolve._dbus.set_effect_param(clip_id, "avfilter.acompressor", "av.detection", detection)
+
+            return (
+                f"Added audio compressor to clip {clip_id}:\n"
+                f"  Threshold: {threshold_dB:.1f} dB\n"
+                f"  Ratio: {ratio:.1f}:1\n"
+                f"  Attack: {attack_ms:.1f} ms\n"
+                f"  Release: {release_ms:.1f} ms\n"
+                f"  Knee: {knee_dB:.2f} dB\n"
+                f"  Makeup: {makeup_dB:.1f} dB\n"
+                f"  Mix: {mix:.0f}%\n"
+                f"  Detection: {detection}"
+            )
+        except Exception as e:
+            return f"ERROR: {e}"
+
+    @mcp.tool()
+    def add_audio_distortion(
+        ctx: Context,
+        clip_id: int,
+        bits: float = 8.0,
+        samples: float = 1.0,
+        mix: float = 50.0,
+        level_in_dB: float = 0.0,
+        level_out_dB: float = 0.0,
+        mode: str = "lin",
+        antialiasing: float = 0.5
+    ) -> str:
+        """Add audio distortion (bitcrusher) effect to a clip (After Effects 26 compatible).
+
+        Creates lo-fi digital distortion by reducing bit depth and sample rate.
+
+        Args:
+            clip_id: Timeline clip ID.
+            bits: Bit depth reduction (1-64, default 8). Lower = more distortion.
+            samples: Sample rate reduction factor (1-250, default 1). Higher = more aliasing.
+            mix: Dry/wet mix percentage (0-100, default 50).
+            level_in_dB: Input gain (-36 to 36 dB, default 0).
+            level_out_dB: Output gain (-36 to 36 dB, default 0).
+            mode: Quantization mode - "lin" (linear) or "log" (logarithmic).
+            antialiasing: Anti-aliasing amount (0-1, default 0.5).
+        """
+        try:
+            resolve = helpers.get_resolve(ctx)
+
+            import math
+            level_in_lin = 10 ** (level_in_dB / 20.0)
+            level_in_lin = max(0.015625, min(64.0, level_in_lin))
+
+            level_out_lin = 10 ** (level_out_dB / 20.0)
+            level_out_lin = max(0.015625, min(64.0, level_out_lin))
+
+            mix_lin = mix / 100.0
+
+            effect_id = resolve._dbus.add_effect(clip_id, "avfilter.acrusher")
+            if effect_id < 0:
+                return f"ERROR: Could not add audio distortion to clip {clip_id}"
+
+            resolve._dbus.set_effect_param(clip_id, "avfilter.acrusher", "av.bits", str(bits))
+            resolve._dbus.set_effect_param(clip_id, "avfilter.acrusher", "av.samples", str(samples))
+            resolve._dbus.set_effect_param(clip_id, "avfilter.acrusher", "av.mix", str(mix_lin))
+            resolve._dbus.set_effect_param(clip_id, "avfilter.acrusher", "av.level_in", str(level_in_lin))
+            resolve._dbus.set_effect_param(clip_id, "avfilter.acrusher", "av.level_out", str(level_out_lin))
+            resolve._dbus.set_effect_param(clip_id, "avfilter.acrusher", "av.mode", mode)
+            resolve._dbus.set_effect_param(clip_id, "avfilter.acrusher", "av.aa", str(antialiasing))
+
+            return (
+                f"Added audio distortion to clip {clip_id}:\n"
+                f"  Bit depth: {bits:.0f} bits\n"
+                f"  Sample reduction: {samples:.1f}x\n"
+                f"  Mix: {mix:.0f}%\n"
+                f"  Input gain: {level_in_dB:.1f} dB\n"
+                f"  Output gain: {level_out_dB:.1f} dB\n"
+                f"  Mode: {mode}\n"
+                f"  Anti-aliasing: {antialiasing:.2f}"
+            )
         except Exception as e:
             return f"ERROR: {e}"

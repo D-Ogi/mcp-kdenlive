@@ -52,10 +52,11 @@ ATOMIC TOOLS (use when composite tools don't cover your case):
   add_marker, delete_marker, delete_markers_by_color, get_markers,
   add_clip_marker, get_clip_markers, delete_clip_marker, delete_clip_markers_by_color,
   replace_clip, relink_clip,
+  import_aep_preset,
   checkpoint_save, checkpoint_restore, undo, redo, undo_status,
   get_zone, set_zone, set_zone_in, set_zone_out, extract_zone,
   get_sequences, get_active_sequence, set_active_sequence,
-  add_title,
+  add_title, add_cnn_overlay,
   get_compositions, get_composition_info, move_composition, resize_composition,
   delete_composition, get_composition_types,
   get_clip_proxy_status, set_clip_proxy, delete_clip_proxy, rebuild_clip_proxy,
@@ -64,6 +65,23 @@ ATOMIC TOOLS (use when composite tools don't cover your case):
   get_subtitle_styles, set_subtitle_style, delete_subtitle_style, set_subtitle_style_name,
   get_selection, set_selection, add_to_selection, clear_selection, select_all, select_current_track, select_items_in_range,
   seek_to, get_position, play, pause, get_playback_speed,
+
+MAP TOOLS (GEOlayers 3 parity — animated maps with mapclip effect):
+  animate_map_to_feature — fly camera to a country with zoom-out arc (auto-keyframes)
+  animate_map_sequence   — chain multiple country flights (Cuba→Iceland→Madagascar)
+  list_map_features      — list available countries/ISO codes for animate_map_to_feature
+  save_map_view          — save current camera state as named preset
+  apply_map_view         — restore a saved preset (instant or animated)
+  list_map_views         — list all saved camera presets
+  delete_map_view        — delete a preset
+  add_map_pingpong       — oscillate bearing/pitch with sine wave
+  add_map_wiggle         — organic random motion on camera params
+  add_map_loopout        — GEOlayers-compatible loopOut("pingpong") expression
+  add_map_breathing      — subtle zoom+pitch pulse for static maps
+  clear_map_oscillation  — remove expression from a map param
+  add_map_motion_blur    — directional blur for camera pans
+  auto_map_motion_blur   — auto-compute blur from camera keyframe velocity
+  remove_map_motion_blur — remove motion blur
 
 RULES:
   - Kdenlive must be running (D-Bus runtime, not file-based)
@@ -117,9 +135,14 @@ from mcp_kdenlive.tools import (
     selection,
     playback,
     navigation,
+    aep_import,
+    map_views,
+    map_animation,
+    map_oscillation,
+    map_blur,
 )
 
-for mod in [project, media, timeline, transitions, effects, markers, replace, checkpoints, composite, speed, audio, titles, preview, subtitles, keyframes, compositions, zones, sequences, proxy, groups, selection, playback, navigation]:
+for mod in [project, media, timeline, transitions, effects, markers, replace, checkpoints, composite, speed, audio, titles, preview, subtitles, keyframes, compositions, zones, sequences, proxy, groups, selection, playback, navigation, aep_import, map_views, map_animation, map_oscillation, map_blur]:
     mod.register(mcp, helpers)
 
 # ---------------------------------------------------------------------------

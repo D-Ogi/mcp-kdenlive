@@ -51,9 +51,19 @@ def register(mcp, helpers):
                 total_tc = helpers.format_tc(total_frames, fps)
                 header = f"## {label}{tid}{f' — {tname}' if tname else ''} — {len(clips_info)} clips, {total_frames}f ({total_tc})"
 
-                # Build table with transition info
-                table_header = "| # | clip_id | start | end | dur | filename | transition |"
-                table_sep = "|---|---------|-------|-----|-----|----------|------------|"
+                # Fetch compositions on this track for later lookup
+                try:
+                    all_comps = dbus.get_compositions()
+                except Exception:
+                    all_comps = []
+                track_comps = [
+                    comp for comp in all_comps
+                    if int(comp.get("track", comp.get("track_id", -1))) == tid
+                ]
+
+                # Build table with transition, effects, and composition info
+                table_header = "| # | clip_id | start | end | dur | filename | fx | transition |"
+                table_sep = "|---|---------|-------|-----|-----|----------|----|------------|"
                 rows = [header, "", table_header, table_sep]
 
                 for i, c in enumerate(clips_info):
@@ -62,6 +72,14 @@ def register(mcp, helpers):
                     d = int(c.get("duration", 0))
                     e = s + d
                     name = c.get("name", f"clip-{cid}")
+
+                    # Count effects on this clip
+                    try:
+                        fx_str = dbus.get_clip_effects(cid)
+                        fx_count = len([x for x in fx_str.split(",") if x.strip()]) if fx_str.strip() else 0
+                    except Exception:
+                        fx_count = 0
+                    fx_col = str(fx_count) if fx_count > 0 else "--"
 
                     # Detect overlap with previous clip (= transition)
                     trans = "--"
@@ -75,8 +93,18 @@ def register(mcp, helpers):
 
                     rows.append(
                         f"| {i} | {cid} | {helpers.format_tc(s, fps)} | "
-                        f"{helpers.format_tc(e, fps)} | {d} | {name} | {trans} |"
+                        f"{helpers.format_tc(e, fps)} | {d} | {name} | {fx_col} | {trans} |"
                     )
+
+                # Append compositions on this track as a compact line
+                if track_comps:
+                    comp_parts = []
+                    for comp in track_comps:
+                        cname = comp.get("name", comp.get("type", "?"))
+                        cpos = int(comp.get("position", 0))
+                        cdur = int(comp.get("duration", 0))
+                        comp_parts.append(f"{cname}@{helpers.format_tc(cpos, fps)}({cdur}f)")
+                    rows.append(f"\nCompositions: {', '.join(comp_parts)}")
 
                 sections.append("\n".join(rows))
 
