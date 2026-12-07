@@ -40,7 +40,7 @@ pip install -r requirements.txt
 | `replace_scene` | Swap one scene clip by number, keep position and transitions |
 | `get_timeline_summary` | Text table of all clips on timeline |
 | `add_transitions_batch` | Batch cross-dissolves between all clips on a track |
-| `render_video` | Export timeline to video file |
+| `render` | Render the timeline through Kdenlive's own queue, with no window, and wait for the job |
 
 ### Atomic
 

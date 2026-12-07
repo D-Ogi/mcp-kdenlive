@@ -58,7 +58,7 @@ def register(mcp, helpers):
             already_present: list[str] = []
             for f in files:
                 ids_before = set(dbus.get_all_clip_ids())
-                dbus._call("addProjectClip", f)
+                dbus.import_media([f])
                 time.sleep(0.3)
                 ids_after = set(dbus.get_all_clip_ids())
                 new = ids_after - ids_before
@@ -141,7 +141,7 @@ def register(mcp, helpers):
             # Audio
             if audio_path:
                 audio_ids_before = set(dbus.get_all_clip_ids())
-                dbus._call("addProjectClip", audio_path)
+                dbus.import_media([audio_path])
                 time.sleep(0.3)
                 audio_ids_after = set(dbus.get_all_clip_ids())
                 new_audio = sorted(audio_ids_after - audio_ids_before, key=int)
@@ -217,7 +217,7 @@ def register(mcp, helpers):
 
             # Import new file
             ids_before = set(dbus.get_all_clip_ids())
-            dbus._call("addProjectClip", new_file)
+            dbus.import_media([new_file])
             time.sleep(0.3)
             ids_after = set(dbus.get_all_clip_ids())
             new_ids = ids_after - ids_before

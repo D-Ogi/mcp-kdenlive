@@ -1,6 +1,6 @@
 """MCP Prompts — user-facing slash commands bundled with the server.
 
-These appear as /mcp__kdenlive__<name> in Claude Code.
+These appear as /mcp__kdenlive__<name> in an MCP client.
 Note: as of Jan 2026, the model cannot see or invoke Prompts autonomously
 (bug #11054). These are user-facing only. The model uses composite tools instead.
 """
@@ -82,7 +82,7 @@ def register(mcp: FastMCP):
         """
         return (
             f"Render the timeline to: {output_path}\n\n"
-            f"Use the `render_video` tool with output_path=\"{output_path}\".\n\n"
+            f"Use the `render` tool with output_path=\"{output_path}\" (it waits until the job ends).\n\n"
             "Before rendering, verify the timeline with `get_timeline_summary`.\n"
-            "After starting the render, save the project with `save_project`."
+            f"After the render, run `preflight` with render_path=\"{output_path}\"."
         )

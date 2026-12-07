@@ -1,0 +1,14 @@
+[
+  {"id": "dip_cut", "kind": "transition", "frames": 3, "level": 0.6,
+   "description": "The outgoing shot darkens about 40 % for its last 3 frames, then a hard cut."},
+  {"id": "blur_swap", "kind": "transition", "out": "0.15s", "in": "0.13s", "blur": 8,
+   "description": "Out: fade and blur to 8 px; in: blur 8 px to sharp. For pieces on one stage."},
+  {"id": "whip", "kind": "transition", "duration": "0.2s", "distance": 0.35, "blur": 24,
+   "description": "Both shots smear sideways; the cut sits at the fastest frame. distance is a fraction of the frame width."},
+  {"id": "colour_flood", "kind": "transition", "duration": "0.4s", "ease": "power2.inOut",
+   "description": "A colour fills the ground behind the hero clip."},
+  {"id": "punch_in", "kind": "transition", "scale": 1.25, "duration": 0,
+   "description": "A cut to a tighter framing of the same shot, held on a point."},
+  {"id": "ken_burns", "kind": "transition", "ease": "power1.inOut",
+   "description": "A slow move from one box of the picture to another."}
+]

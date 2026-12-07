@@ -1,0 +1,34 @@
+{
+  "id": "title_card",
+  "description": "One title clip: entrance (0.5 s), hold, exit (0.5 s).",
+  "variables": [
+    {"id": "source", "type": "path", "label": "Title file (.kdenlivetitle or image)"},
+    {"id": "hold", "type": "time", "default": "2s", "min": "0.5s", "max": "20s", "label": "Time fully visible"},
+    {"id": "entrance", "type": "enum", "options": ["fade", "rise", "zoom"], "default": "rise", "label": "Entrance"}
+  ],
+  "duration": "0.5s+${hold}+0.5s",
+  "tracks": ["title"],
+  "clips": [
+    {"id": "title", "source": "${source}", "track": "title", "start": 0, "duration": "0.5s+${hold}+0.5s",
+     "animate": {"var": "entrance", "map": {
+       "fade": [
+         {"property": "opacity", "keyframes": [
+           {"at": 0, "value": 0}, {"at": "0.5s", "value": 1, "ease": "power2.out"},
+           {"at": "0.5s+${hold}", "value": 1}, {"at": "0.5s+${hold}+0.5s", "value": 0, "ease": "power2.in"}]}],
+       "rise": [
+         {"property": "y", "from": 60, "to": 0, "duration": "0.5s", "ease": "power2.out"},
+         {"property": "opacity", "keyframes": [
+           {"at": 0, "value": 0}, {"at": "0.5s", "value": 1, "ease": "power2.out"},
+           {"at": "0.5s+${hold}", "value": 1}, {"at": "0.5s+${hold}+0.5s", "value": 0, "ease": "power2.in"}]}],
+       "zoom": [
+         {"property": "scale", "from": 0.85, "to": 1, "duration": "0.5s", "ease": "power2.out"},
+         {"property": "opacity", "keyframes": [
+           {"at": 0, "value": 0}, {"at": "0.5s", "value": 1, "ease": "power2.out"},
+           {"at": "0.5s+${hold}", "value": 1}, {"at": "0.5s+${hold}+0.5s", "value": 0, "ease": "power2.in"}]}]
+     }}}
+  ],
+  "assertions": [
+    {"kind": "appearsBy", "clip": "title", "by": "0.5s"},
+    {"kind": "holdsFor", "clip": "title", "min": "${hold}"}
+  ]
+}

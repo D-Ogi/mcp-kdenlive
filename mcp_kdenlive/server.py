@@ -29,7 +29,7 @@ COMPOSITE TOOLS (use these first):
   detect_scenes     — FFmpeg scene detection on a bin clip, returns cut timestamps
   get_timeline_summary — text table of all clips on timeline (~20 tokens/row)
   add_transitions_batch — batch cross-dissolves between all clips on a track
-  render_video      — export timeline to video file
+  render            — render the timeline through Kdenlive's queue, no window
 
 PREVIEW TOOLS (visual inspection — returns JPEG file paths):
   render_frame        — composited timeline thumbnail at a given frame
@@ -129,6 +129,7 @@ from mcp_kdenlive.tools import (
     keyframes,
     compositions,
     zones,
+    dialogs,
     sequences,
     proxy,
     groups,
@@ -140,9 +141,10 @@ from mcp_kdenlive.tools import (
     map_animation,
     map_oscillation,
     map_blur,
+    edit_spec,
 )
 
-for mod in [project, media, timeline, transitions, effects, markers, replace, checkpoints, composite, speed, audio, titles, preview, subtitles, keyframes, compositions, zones, sequences, proxy, groups, selection, playback, navigation, aep_import, map_views, map_animation, map_oscillation, map_blur]:
+for mod in [project, media, timeline, transitions, effects, markers, replace, checkpoints, composite, speed, audio, titles, preview, subtitles, keyframes, compositions, zones, sequences, proxy, groups, selection, playback, navigation, aep_import, map_views, map_animation, map_oscillation, map_blur, edit_spec, dialogs]:
     mod.register(mcp, helpers)
 
 # ---------------------------------------------------------------------------

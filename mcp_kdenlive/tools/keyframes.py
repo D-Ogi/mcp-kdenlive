@@ -10,22 +10,32 @@ from __future__ import annotations
 from mcp.server.fastmcp import Context
 
 
-# Keyframe type name → integer mapping for D-Bus transport
-_TYPE_MAP = {
-    "linear": 0,
-    "discrete": 1,
-    "smooth": 3,       # smooth_natural in MLT
-    "bounce_in": 4,
-    "bounce_out": 5,
-    "cubic_in": 6,
-    "cubic_out": 7,
-    "exponential_in": 8,
-    "exponential_out": 9,
-    "circular_in": 10,
-    "circular_out": 11,
-    "elastic_in": 12,
-    "elastic_out": 13,
-}
+# MLT keyframe types in mlt_keyframe_type order: the position is the number sent over D-Bus. The names are
+# the ones the fork's keyframe reads return (fork scripting contract 6). Kdenlive's "Smooth" is "smooth"
+# (MLT smooth_natural); its "Smooth (deprecated)" is "smooth_loose".
+KEYFRAME_TYPES = (
+    "discrete", "linear", "smooth_loose", "smooth", "smooth_tight",
+    "sinusoidal_in", "sinusoidal_out", "sinusoidal_in_out",
+    "quadratic_in", "quadratic_out", "quadratic_in_out",
+    "cubic_in", "cubic_out", "cubic_in_out",
+    "quartic_in", "quartic_out", "quartic_in_out",
+    "quintic_in", "quintic_out", "quintic_in_out",
+    "exponential_in", "exponential_out", "exponential_in_out",
+    "circular_in", "circular_out", "circular_in_out",
+    "back_in", "back_out", "back_in_out",
+    "elastic_in", "elastic_out", "elastic_in_out",
+    "bounce_in", "bounce_out", "bounce_in_out",
+)
+_TYPE_MAP = {name: number for number, name in enumerate(KEYFRAME_TYPES)}
+_TYPE_MAP.update({"smooth_natural": 3, "sine_in": 5, "sine_out": 6, "sine_in_out": 7})
+
+
+def keyframe_type_number(name: str) -> int:
+    """The MLT number of a keyframe type name; ValueError with the valid names for an unknown one."""
+    key = name.strip().lower().replace("-", "_").replace(" ", "_")
+    if key not in _TYPE_MAP:
+        raise ValueError(f"unknown keyframe type {name!r}; use one of: {', '.join(KEYFRAME_TYPES)}")
+    return _TYPE_MAP[key]
 
 
 def register(mcp, helpers):
@@ -72,14 +82,14 @@ def register(mcp, helpers):
             frame: Frame position (relative to clip start in the source).
             value: Normalized value 0.0–1.0 (maps to the effect's primary parameter range).
             effect_index: 0-based index of the effect in the stack (default 0).
-            keyframe_type: Interpolation type: "linear", "discrete", "smooth",
-                "bounce_in", "bounce_out", "cubic_in", "cubic_out",
-                "exponential_in", "exponential_out", "circular_in",
-                "circular_out", "elastic_in", "elastic_out".
+            keyframe_type: Interpolation: "linear", "discrete", "smooth", "smooth_tight",
+                "smooth_loose", or <ease>_in / <ease>_out / <ease>_in_out with <ease> one of
+                sinusoidal, quadratic, cubic, quartic, quintic, exponential, circular,
+                back, elastic, bounce (e.g. "cubic_in_out"). The keyframe reads return these names.
         """
         try:
             resolve = helpers.get_resolve(ctx)
-            kf_type_int = _TYPE_MAP.get(keyframe_type, -1)
+            kf_type_int = keyframe_type_number(keyframe_type)
             ok = resolve._dbus.add_effect_keyframe(
                 clip_id, effect_index, frame, value, kf_type_int)
             if not ok:
@@ -186,11 +196,11 @@ def register(mcp, helpers):
             param_name: Parameter name (e.g. "opacity").
             frame: Frame position.
             value: Parameter value as string (format depends on effect).
-            keyframe_type: "linear", "discrete", "smooth", etc.
+            keyframe_type: Interpolation, as in add_effect_keyframe ("linear", "cubic_in_out", ...).
         """
         try:
             resolve = helpers.get_resolve(ctx)
-            kf_type_int = _TYPE_MAP.get(keyframe_type, -1)
+            kf_type_int = keyframe_type_number(keyframe_type)
             ok = resolve._dbus.add_effect_keyframe_by_param(
                 clip_id, effect_id, param_name, frame, value, kf_type_int)
             if not ok:

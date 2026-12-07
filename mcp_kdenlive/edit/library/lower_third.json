@@ -1,0 +1,32 @@
+{
+  "id": "lower_third",
+  "description": "A bar slides in, then the text follows 0.15 s later; both fade out at the end.",
+  "variables": [
+    {"id": "text_source", "type": "path", "label": "Title file with the name"},
+    {"id": "bar_source", "type": "path", "default": "lower_third_bar.png", "label": "Bar image"},
+    {"id": "side", "type": "enum", "options": ["left", "right"], "default": "left", "label": "Side the bar enters from"}
+  ],
+  "duration": "4s",
+  "tracks": ["bar", "text"],
+  "clips": [
+    {"id": "bar", "source": "${bar_source}", "track": "bar", "start": 0, "duration": "${duration}",
+     "animate": [
+       {"property": "x", "from": {"var": "side", "map": {"left": -600, "right": 600}}, "to": 0,
+        "duration": "0.4s", "ease": "power3.out"},
+       {"property": "opacity", "keyframes": [
+         {"at": 0, "value": 1}, {"at": "${duration}-0.3s", "value": 1},
+         {"at": "${duration}", "value": 0, "ease": "power1.in"}]}]},
+    {"id": "text", "source": "${text_source}", "track": "text", "start": "with:bar+0.15s",
+     "duration": "${duration}-0.15s",
+     "animate": [
+       {"property": "x", "from": {"var": "side", "map": {"left": -40, "right": 40}}, "to": 0,
+        "duration": "0.3s", "ease": "power2.out"},
+       {"property": "opacity", "keyframes": [
+         {"at": 0, "value": 0}, {"at": "0.3s", "value": 1, "ease": "power2.out"},
+         {"at": "${duration}-0.45s", "value": 1}, {"at": "${duration}-0.15s", "value": 0, "ease": "power1.in"}]}]}
+  ],
+  "assertions": [
+    {"kind": "before", "a": "bar", "b": "text"},
+    {"kind": "endsBy", "clip": "text", "by": "${duration}"}
+  ]
+}

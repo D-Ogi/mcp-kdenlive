@@ -17,7 +17,8 @@ import unittest
 # All MCP tool files + composite + helpers
 MCP_TOOLS_DIR = os.path.join(os.path.dirname(__file__), "..", "mcp_kdenlive", "tools")
 MCP_HELPERS = os.path.join(os.path.dirname(__file__), "..", "mcp_kdenlive", "helpers.py")
-DBUS_CLIENT = os.path.join(os.path.dirname(__file__), "..", "..", "kdenlive-api", "kdenlive_api", "dbus_client.py")
+DBUS_CLIENT = os.path.join(os.environ.get("KDENLIVE_API_DIR") or os.path.join(os.path.dirname(__file__), "..", "..", "kdenlive-api"),
+                          "kdenlive_api", "dbus_client.py")
 
 
 def _collect_py_files(*dirs_and_files):
@@ -38,7 +39,6 @@ class TestNoBuggyDBusCalls(unittest.TestCase):
 
     BUGGY_METHODS = {
         "scriptImportMedia": "Use addProjectClip per file instead (scriptImportMedia returns folder/sequence IDs)",
-        "scriptGetClipProperties": "Causes permanent deadlock in Kdenlive",
         "scriptInsertClipsSequentially": "Returns -1 for all clips; use scriptInsertClip in a loop",
     }
 
@@ -54,17 +54,16 @@ class TestNoBuggyDBusCalls(unittest.TestCase):
                     errors.append(f"{os.path.basename(fpath)}: calls '{method}' — {reason}")
         self.assertEqual(errors, [], "Buggy D-Bus methods found:\n" + "\n".join(errors))
 
-    def test_no_buggy_dbus_calls_in_dbus_client(self):
-        """dbus_client.py may reference buggy methods in disabled/stub code.
-        Ensure they are not actually called (only present in comments or stubs)."""
+    @unittest.skipUnless(os.path.exists(DBUS_CLIENT), "kdenlive-api checkout not found (set KDENLIVE_API_DIR)")
+    def test_get_clip_properties_only_through_call(self):
+        """scriptGetClipProperties deadlocked in the old fork. Live test 2026-12-07 on Kdenlive 26.12
+        (ScriptApi): it answers in under 1 s for a bin clip and for the sequence, so the client may
+        call it. It must still be reached only through self._call (dialog guard, error handling)."""
         with open(DBUS_CLIENT, encoding="utf-8") as f:
             content = f.read()
-        # scriptGetClipProperties should only appear in the stub that returns {"id": bin_id}
-        matches = list(re.finditer(r'self\._call\(["\']scriptGetClipProperties["\']', content))
-        self.assertEqual(
-            len(matches), 0,
-            "dbus_client.py still actively calls scriptGetClipProperties (deadlock risk)"
-        )
+        mentions = re.findall(r'["\']scriptGetClipProperties["\']', content)
+        calls = re.findall(r'self\._call\(["\']scriptGetClipProperties["\']', content)
+        self.assertEqual(len(mentions), len(calls), "scriptGetClipProperties must only be reached through self._call")
 
 
 class TestTrackTypeDetection(unittest.TestCase):
@@ -165,8 +164,9 @@ class TestNoTrackIdxVsTrackId(unittest.TestCase):
         for fpath in files:
             with open(fpath, encoding="utf-8") as f:
                 content = f.read()
-            # Detect: t.get("index", ...) used as track identifier
-            if re.search(r'\.get\(\s*["\']index["\']', content):
+            # Detect: t.get("index", ...) used as track identifier. Other receivers are fine:
+            # undo_status()["index"] (checkpoints.py) is the undo stack position, not a track.
+            if re.search(r'\b(?:t|trk|track|tr)\.get\(\s*["\']index["\']', content):
                 errors.append(
                     f"{os.path.basename(fpath)}: uses .get('index') — "
                     f"should use .get('id') for track identification"

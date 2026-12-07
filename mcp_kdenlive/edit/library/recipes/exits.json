@@ -1,0 +1,5 @@
+[
+  {"id": "blur_out", "kind": "exit", "duration": "0.12s", "description": "Blur to 8 px while fading out.", "stagger": {"word": "0.05s", "letter": 1, "line": "0.08s"}, "tracks": [{"property": "opacity", "from": 1, "to": 0, "ease": "power2.in"}], "effects": [{"effect": "blur", "param": "radius", "from": 0, "to": 8, "ease": "power2.in"}]},
+  {"id": "fade_out", "kind": "exit", "duration": "0.25s", "description": "Fade out.", "stagger": {"word": "0.05s", "letter": 1, "line": "0.08s"}, "tracks": [{"property": "opacity", "from": 1, "to": 0, "ease": "power2.in"}]},
+  {"id": "drop", "kind": "exit", "duration": "0.22s", "description": "Fall 40 px while fading out, accelerating.", "stagger": {"word": "0.05s", "letter": 1, "line": "0.08s"}, "tracks": [{"property": "opacity", "from": 1, "to": 0, "ease": "power3.in"}, {"property": "y", "from": 0, "to": 40, "ease": "power3.in"}]}
+]

@@ -1,0 +1,13 @@
+{
+  "id": "beat_montage",
+  "description": "Shots cut on consecutive beats: shot i starts on beat i * beats_per_shot after the mount.",
+  "variables": [
+    {"id": "sources", "type": "list", "item": {"type": "path"}, "minItems": 1, "label": "Shots in order"},
+    {"id": "beats_per_shot", "type": "number", "min": 1, "max": 64, "step": 1, "default": 4, "label": "Beats per shot"}
+  ],
+  "tracks": ["main"],
+  "clips": [
+    {"id": "shot", "each": {"var": "sources"}, "beats": {"var": "beats_per_shot"}, "source": "${item}",
+     "track": "main", "start": "beat:0"}
+  ]
+}

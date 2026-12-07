@@ -29,7 +29,7 @@ def _find_data_dir() -> str | None:
 
     Search order:
       1. MLT_DATA env var  -> {MLT_DATA}/mapclip/data/
-      2. Windows Craft install -> C:/CraftRoot/share/mlt/mapclip/data/
+      2. Craft install -> {CRAFT_ROOT}/share/mlt/mapclip/data/ (default F:/CraftRoot)
       3. Repo source tree   -> fork/mlt/src/modules/mapclip/data/
          (relative to this file's assumed workspace location)
     """
@@ -40,8 +40,8 @@ def _find_data_dir() -> str | None:
         if os.path.isdir(candidate):
             return candidate
 
-    # 2. Craft install (Windows)
-    craft = r"C:\CraftRoot\share\mlt\mapclip\data"
+    # 2. Craft install: CRAFT_ROOT, else the build this project uses (F:\CraftRoot)
+    craft = os.path.join(os.environ.get("CRAFT_ROOT") or r"F:\CraftRoot", "share", "mlt", "mapclip", "data")
     if os.path.isdir(craft):
         return craft
 

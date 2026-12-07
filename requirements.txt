@@ -1,2 +1,7 @@
 mcp>=1.0.0
 kdenlive-api @ git+https://github.com/D-Ogi/kdenlive-api.git
+
+# edit-spec / checks / shaders (ffmpeg and ffprobe must also be on PATH)
+Pillow>=10.0
+fonttools>=4.40
+numpy>=1.24

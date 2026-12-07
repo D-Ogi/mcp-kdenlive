@@ -109,97 +109,53 @@ def register(mcp, helpers):
             return f"ERROR: {e}"
 
     @mcp.tool()
-    def render_video(ctx: Context, output_path: str = "",
-                     preset_name: str = "", in_frame: int = -1,
-                     out_frame: int = -1, params: dict[str, str] | None = None) -> str:
-        """Start rendering the timeline to a video file.
-
-        Args:
-            output_path: Output file path. If empty, uses project default.
-            preset_name: Render preset name (use get_render_presets to list).
-                         If empty, uses the simple render path.
-            in_frame: Start frame (-1 = project start).
-            out_frame: End frame (-1 = project end).
-            params: Optional dict of FFmpeg/MLT parameter overrides
-                    (e.g. {"crf": "19", "preset": "fast", "b:v": "5000k"}).
-        """
+    def render(ctx: Context, output_path: str, preset: str = "", in_frame: int = -1, out_frame: int = -1,
+               overwrite: bool = False, params: dict[str, str] | None = None, wait: bool = True,
+               timeout: float = 900) -> str:
+        """Render the timeline to a file through Kdenlive's own render queue, with no window, and (by default) wait until it ends.
+        Use it to make the film after apply_edit; then run preflight with render_path=output_path. The project is not changed (no undo step).
+        output_path is absolute and its folder must exist; an existing file needs overwrite=true. preset is a name from get_render_presets (empty: the first usable MP4 H.264 preset). in_frame is the first frame, out_frame the first frame NOT rendered (-1: project start / end). params override preset values, e.g. {"crf": "18"}. wait=false returns at once; get_render_jobs shows the progress.
+        Example: render(output_path="F:/renders/film.mp4", overwrite=true)."""
+        from ..checks.kdenlive_render import start_render
         try:
-            resolve = helpers.get_resolve(ctx)
-            if preset_name or params or in_frame >= 0 or out_frame >= 0:
-                # Advanced render with parameters
-                if not output_path:
-                    return "ERROR: output_path required for parametric render"
-                ok = resolve._dbus.render_with_params(
-                    output_path, preset_name, in_frame, out_frame, params
-                )
-                if not ok:
-                    return "ERROR: Render failed (check preset name and parameters)"
-                return f"Render started -> {output_path}"
-            else:
-                if output_path:
-                    resolve._dbus.render(output_path)
-                else:
-                    proj = helpers.get_project(ctx)
-                    proj.StartRendering()
-                return "Render started" + (f" -> {output_path}" if output_path else "")
-        except Exception as e:
+            client = helpers.get_resolve(ctx)._dbus
+            return start_render(client, output_path, preset, None if in_frame < 0 else in_frame,
+                                None if out_frame < 0 else out_frame, overwrite, params, wait, timeout).text()
+        except Exception as e:  # noqa: BLE001
             return f"ERROR: {e}"
 
     @mcp.tool()
     def get_render_presets(ctx: Context) -> str:
-        """List all available render presets (codec/format profiles).
-
-        Returns a newline-separated list of preset names that can be
-        used with render_video's preset_name parameter.
-        """
+        """List Kdenlive's render presets: name, group, file extension, and why a preset cannot be used here.
+        Use it to pick the preset for render."""
+        from ..checks.kdenlive_render import presets, presets_text
         try:
-            resolve = helpers.get_resolve(ctx)
-            presets = resolve._dbus.get_render_presets()
-            if not presets:
-                return "No render presets found."
-            return f"{len(presets)} presets:\n" + "\n".join(f"- {p}" for p in presets)
-        except Exception as e:
+            return presets_text(presets(helpers.get_resolve(ctx)._dbus))
+        except Exception as e:  # noqa: BLE001
             return f"ERROR: {e}"
 
     @mcp.tool()
     def get_render_jobs(ctx: Context) -> str:
-        """Get list of render jobs with status and progress.
-
-        Returns a markdown table showing each job's output path, status,
-        progress percentage, and current frame.
-        """
+        """List the jobs of Kdenlive's render queue: output path, state (waiting, running, finished, error, aborted), progress, seconds and the reason of a failure."""
+        from ..checks.kdenlive_render import jobs_text
         try:
-            resolve = helpers.get_resolve(ctx)
-            jobs = resolve._dbus.get_render_jobs()
-            if not jobs:
-                return "No render jobs."
-            lines = ["| path | status | progress | frame |",
-                      "|------|--------|----------|-------|"]
-            for j in jobs:
-                lines.append(
-                    f"| {j.get('path', '?')} | {j.get('status', '?')} "
-                    f"| {j.get('progress', 0)}% | {j.get('frame', 0)} |"
-                )
-            return "\n".join(lines)
-        except Exception as e:
+            return jobs_text(helpers.get_resolve(ctx)._dbus.get_render_jobs() or [])
+        except Exception as e:  # noqa: BLE001
             return f"ERROR: {e}"
 
     @mcp.tool()
     def abort_render_job(ctx: Context, output_path: str) -> str:
-        """Abort a running render job.
-
-        Args:
-            output_path: The output file path of the job to abort
-                         (as shown in get_render_jobs).
-        """
+        """Abort the running render job writing output_path, or take a waiting one out of the queue (no confirmation window)."""
         try:
-            resolve = helpers.get_resolve(ctx)
-            ok = resolve._dbus.abort_render_job(output_path)
-            if ok:
-                return f"Abort signal sent for: {output_path}"
-            return f"ERROR: Could not abort render job {output_path}"
-        except Exception as e:
-            return f"ERROR: {e}"
+            client = helpers.get_resolve(ctx)._dbus
+            if callable(getattr(client, "abort_render", None)):
+                client.abort_render(output_path)
+                return f"Render aborted: {output_path}"
+            if client.abort_render_job(output_path):
+                return f"Render aborted: {output_path}"
+            return f"ERROR: Could not abort the render job writing {output_path}"
+        except Exception as e:  # noqa: BLE001 - RenderError: Kdenlive's reason
+            return f"ERROR: {e}\nFix: read get_render_jobs; only a waiting or running job can be aborted."
 
     @mcp.tool()
     def set_playback_speed(ctx: Context, speed: float) -> str:
