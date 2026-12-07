@@ -235,6 +235,20 @@ def run_preflight(spec_json: str, fps: float, context_json: str = "", render_pat
     return preflight_text(r)
 
 
+@_guard
+def run_index_sources(paths_json: str, fps: float | None = None) -> str:
+    """``sources.index`` of the paths (a JSON list of files or folders, or one path) as text."""
+    from mcp_kdenlive.sources import index, index_text
+    text = paths_json.strip()
+    paths = _json(text, "paths_json") if text.startswith(("[", "{", '"')) else text
+    if isinstance(paths, str):
+        paths = [paths]
+    if not isinstance(paths, list) or not paths or not all(isinstance(p, str) and p for p in paths):
+        return ("[bad_type] paths_json: not a list of paths\n"
+                'Fix: Pass a JSON list of file or folder paths, such as \'["C:/media/a.mp4", "C:/media/b.mov"]\'.')
+    return index_text(index(paths, fps or None))
+
+
 def run_review(spec_json: str, fps: float, context_json: str = "", variants_json: str = "", out_dir: str = "",
                subtitles_json: str = "", beats_json: str = "", backend: Any = None) -> str:
     import time
@@ -417,6 +431,22 @@ def register(mcp, helpers):
         try:
             return run_review(spec_json, helpers.get_fps(ctx), context_json, variants_json, out_dir, subtitles_json,
                               beats_json, _connected_backend(lambda: client(ctx)))
+        except Exception as e:  # noqa: BLE001
+            return f"ERROR: {e}"
+
+    @mcp.tool()
+    def index_sources(ctx: Context, paths_json: str, fps: float = 0) -> str:
+        """Index media files: streams, length in frames, the shots (cuts found by decoding) and one contact sheet per file with each shot's first frame and timecode; cached per file.
+        Use it before you write an edit spec from footage: "in": "shot:3" in a clip starts it on the first frame of shot 3 (shots count from 0). fps 0 takes the project's rate when Kdenlive is open, else each file's own.
+        Example: index_sources(paths_json='["C:/media/interview.mp4", "C:/media/broll"]')."""
+        try:
+            rate = fps
+            if not rate:
+                try:
+                    rate = helpers.get_fps(ctx)
+                except Exception:  # noqa: BLE001 - no Kdenlive: each file's own rate
+                    rate = 0
+            return run_index_sources(paths_json, rate or None)
         except Exception as e:  # noqa: BLE001
             return f"ERROR: {e}"
 

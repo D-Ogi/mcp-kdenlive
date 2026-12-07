@@ -5,6 +5,7 @@ transaction, so the ordering tests prove that operations run one by one without 
 temporary overlap.
 """
 
+import copy
 import math
 import sys
 from fractions import Fraction
@@ -747,3 +748,73 @@ def test_a_track_the_spec_adds_and_leaves_empty_is_a_note():
     r = apply_edit(m, spec, FPS)
     [note] = [n for n in r.notes if n.code == "empty_track"]
     assert note.where == "track 'V6'" and "tracks_needed" in note.fix and r.ok
+
+
+@pytest.mark.parametrize("fields, where", [({"track": ["V1"]}, "track"), ({"track": {"id": "V1"}}, "track"),
+                                           ({"track": "V1", "animate": 5}, "animate")])
+def test_a_wrong_type_of_track_or_animate_is_a_problem_not_an_exception(fields, where):
+    """E29 a: validate raised TypeError (an unhashable track, an animate that is a number)."""
+    from mcp_kdenlive.edit import validate
+    clip = {"id": "a", "source": "color:#000000", "start": 0, "duration": 25, **fields}
+    [p] = validate({"tracks": [{"id": "V1", "kind": "video"}], "clips": [clip]}, FPS)
+    assert p.code == "bad_type" and p.where == f"clip 'a'.{where}" and p.fix
+
+
+SWEEP_VALUES = [None, 5, -1, 0.5, "x", "", [], {}, [5], ["x"], {"a": 1}, True, [[1, 2]], [{"property": 5}], [None]]
+SWEEP_CLIP = ["id", "source", "track", "start", "duration", "end", "in", "speed", "animate", "effects", "sound",
+              "volume", "fade_in", "fade_out", "remap", "mix", "pitch", "note", "group", "component", "values",
+              "tracks", "focus"]
+SWEEP_TOP = ["tracks", "clips", "markers", "frame_size", "fps", "context", "components", "assets"]
+SWEEP_TRACK = ["id", "kind", "name", "locked", "hidden"]
+
+
+def _sweep_specs():
+    base = {"frame_size": [1920, 1080], "tracks": [{"id": "V1", "kind": "video"}, {"id": "A1", "kind": "audio"}],
+            "clips": [{"id": "a", "source": "color:#203040", "track": "V1", "start": 0, "duration": 50},
+                      {"id": "b", "source": "color:#604020", "track": "V1", "start": 50, "duration": 50}]}
+    for v in SWEEP_VALUES:
+        for f in SWEEP_CLIP:
+            s = copy.deepcopy(base)
+            s["clips"][1][f] = v
+            yield f"clip.{f}={v!r}", s
+        for f in SWEEP_TOP:
+            s = copy.deepcopy(base)
+            s[f] = v
+            yield f"{f}={v!r}", s
+        for f in SWEEP_TRACK:
+            s = copy.deepcopy(base)
+            s["tracks"][0][f] = v
+            yield f"track.{f}={v!r}", s
+        for key in ("clips", "tracks"):
+            s = copy.deepcopy(base)
+            s[key][1 if key == "clips" else 0] = v
+            yield f"{key}[i]={v!r}", s
+        yield f"spec={v!r}", v
+
+
+def test_validate_gives_a_problem_with_a_fix_line_for_every_wrong_value():
+    """E32 h: the sweep of 585 wrong values; tracks, markers and components that were not a list raised."""
+    from mcp_kdenlive.edit import validate
+    raised, nofix, total = [], [], 0
+    for name, spec in _sweep_specs():
+        total += 1
+        try:
+            problems = validate(spec, FPS)
+        except Exception as exc:  # noqa: BLE001 - the test counts every exception
+            raised.append(f"{name}: {type(exc).__name__}")
+            continue
+        if any(not p.fix for p in problems):
+            nofix.append(name)
+    assert total == 585 and raised == [] and nofix == []
+
+
+@pytest.mark.parametrize("name", ["tracks", "markers", "components"])
+@pytest.mark.parametrize("value", [None, 5, True])
+def test_a_top_field_that_is_not_a_list_is_a_bad_type(name, value):
+    """E32 h: validate.py and components.py read these fields as lists and raised on a number."""
+    from mcp_kdenlive.edit import validate
+    spec = {"tracks": [{"id": "V1", "kind": "video"}],
+            "clips": [{"id": "a", "source": "color:#000000", "track": "V1", "start": 0, "duration": 25}],
+            name: value}
+    [p] = [p for p in validate(spec, FPS) if p.where == f"spec.{name}"]
+    assert p.code == "bad_type" and p.fix == f"Set spec.{name} to a list."

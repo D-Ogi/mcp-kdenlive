@@ -5,14 +5,19 @@ preflight and the phone sheet, for the spec and for every variant.
 problems (each with a fix line; ``errors`` stop the film, the rest are warnings), the sheets per
 version, the key frames with the reason for each, and the plan's summary.
 
+- The arguments first: a spec that is not an object, ``variants`` that is not an object, a variant that
+  is neither [width, height] nor a spec, a variant named ``main`` (the name of the spec itself), and
+  ``scale``, ``max_frames``, ``beats`` or ``subtitles`` of a wrong type are errors, and nothing else is run.
 - Validate first. A version that does not validate gets only its validation problems: no melt run,
   no plan, no preflight. The other versions are still reviewed.
 - The plan is a dry run: nothing is changed, not even on a live backend. The spec is planned against
   ``backend`` when one is given (the open Kdenlive project), else against an empty ``MemoryBackend``.
   A variant is always planned against an empty ``MemoryBackend``: its frame size is not the project's.
 - Key frames: each video clip's first and last frame, both sides of each cut, the frame where each
-  entrance lands (``landing_frames``) and the frame of each clip's fastest move. At most
-  ``max_frames``, the most telling first (fastest moves, landings, cuts, then starts and ends).
+  entrance lands (``lands title``), the frame of each clip's fastest move, and, when they are fast,
+  the frame of its fastest turn (at least 45 degrees a second) and the middle of its fastest fade (the
+  opacity of ``animate`` changing by at least 1.0 a second, a whole fade in 1 s or less). At most
+  ``max_frames``, the most telling first (moves, turns and fades, landings, cuts, then starts and ends).
 - A variant is a target frame size (``reframe`` makes it; its notes are warnings) or a spec of its own.
 - Problems are named by version (``tall: clip 'title' ...``) when there is more than one version, and
   a problem two steps report (validate and the dry run, say) is listed once.
@@ -21,6 +26,7 @@ version, the key frames with the reason for each, and the plan's summary.
 from __future__ import annotations
 
 import math
+import numbers
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -28,7 +34,38 @@ from typing import Any
 from ..edit.spec import DEFAULT_FRAME_SIZE, Problem
 
 MAIN = "main"
+ARGUMENTS_WRONG = "everything: the arguments of review are wrong"
 MIN_MOVE_PX = 1.0  # a per-frame change below this is not a move
+FAST_TURN_DEG_S = 45.0  # a turn is a key frame when it reaches this many degrees per second
+FAST_FADE_S = 1.0  # a fade is a key frame when its opacity changes by this much per second (whole fade in 1 s)
+
+
+def _fastest_turn(samples: list, fps: float) -> int | None:
+    """Frame of the fastest change of rotation, when it reaches ``FAST_TURN_DEG_S``."""
+    best, at = 0.0, None
+    for a, b in zip(samples, samples[1:]):
+        if abs(b.rotation - a.rotation) > best:
+            best, at = abs(b.rotation - a.rotation), b.frame
+    return at if best * fps >= FAST_TURN_DEG_S else None
+
+
+def _fastest_fade(samples: list, fps: float) -> int | None:
+    """The middle frame of the fade (a run of frames where the opacity keeps rising or keeps falling)
+    that holds the fastest change of opacity, when that change reaches ``FAST_FADE_S``."""
+    steps = [b.opacity - a.opacity for a, b in zip(samples, samples[1:])]
+    if not steps:
+        return None
+    i = max(range(len(steps)), key=lambda k: abs(steps[k]))
+    if abs(steps[i]) * fps < FAST_FADE_S:
+        return None
+    sign = 1 if steps[i] > 0 else -1
+    first = last = i
+    while first > 0 and steps[first - 1] * sign > 0:
+        first -= 1
+    while last + 1 < len(steps) and steps[last + 1] * sign > 0:
+        last += 1
+    # step k goes from samples[k] to samples[k + 1]: the fade runs from samples[first] to samples[last + 1]
+    return samples[(first + last + 2) // 2].frame
 
 
 @dataclass
@@ -71,9 +108,10 @@ class Review:
 def key_frames(spec: dict, fps: float, context: dict | None = None, frame_size: tuple[int, int] | None = None,
                max_frames: int = 16) -> dict[int, list[str]]:
     """Frame: reasons. Starts and last frames of video clips, both sides of each cut, landings and
-    the fastest move of each clip; at most ``max_frames``, the most telling kept first."""
+    the fastest move, the fastest turn and the middle of the fastest fade of each clip (a turn and a
+    fade only when fast: ``FAST_TURN_DEG_S``, ``FAST_FADE_S``); at most ``max_frames``, the most
+    telling kept first."""
     from ..edit import normalize
-    from ..preview.render import landing_frames
     from .motion import _samples
     doc = normalize(spec, fps, context, frame_size)
     size = tuple(doc["frame_size"])
@@ -95,8 +133,17 @@ def key_frames(spec: dict, fps: float, context: dict | None = None, frame_size: 
                 best, at = move, b.frame
         if at is not None and best >= MIN_MOVE_PX:
             add(0, at, f"fastest move {c['id']}")
-    for f in landing_frames(spec, fps, context, frame_size):
-        add(1, f, "lands")
+        turn = _fastest_turn(samples, fps)
+        if turn is not None:
+            add(0, turn, f"fastest turn {c['id']}")
+        fade = _fastest_fade(samples, fps)
+        if fade is not None:
+            add(0, fade, f"fade {c['id']}")
+    for c in doc["clips"]:  # the rule of preview.render.landing_frames, with the clip named
+        for t in c.get("animate") or []:
+            keys = t.get("keyframes") or []
+            if len(keys) >= 2 and t.get("property") not in ("volume", "speed"):
+                add(1, c["start"] + min(int(keys[1]["at"]), c["duration"] - 1), f"lands {c['id']}")
     by_track: dict[str, list[dict]] = {}
     for c in video:
         by_track.setdefault(c["track"], []).append(c)
@@ -125,6 +172,55 @@ def _named(p: Problem, name: str, many: bool) -> Problem:
     return Problem(p.code, f"{name}: {p.where}" if many else p.where, p.message, p.fix)
 
 
+def _whole(n: Any) -> bool:
+    return isinstance(n, numbers.Integral) and not isinstance(n, bool)  # numpy integers count too
+
+
+def _number(n: Any) -> bool:
+    return isinstance(n, (int, float)) and not isinstance(n, bool) and math.isfinite(n)
+
+
+def _check_arguments(spec: Any, fps: float, variants: Any, subtitles: Any, beats: Any, scale: Any,
+                     max_frames: Any) -> list[Problem]:
+    """Problems with the arguments of ``review`` itself; when there are any, nothing else is run."""
+    problems: list[Problem] = []
+    if not isinstance(spec, dict):
+        from ..edit import validate
+        problems += validate(spec, fps)
+    if variants is not None and not isinstance(variants, dict):
+        problems.append(Problem("bad_type", "variants", f"variants {type(variants).__name__} is not an object",
+                                "Pass variants as an object: a name to [width, height] or to a spec, such as "
+                                "{'tall': [1080, 1920]}."))
+    for name, v in (variants if isinstance(variants, dict) else {}).items():
+        where = f"variants.{name}"
+        if name == MAIN:
+            problems.append(Problem("reserved_name", where, "'main' is the name of the spec itself",
+                                    "Rename the variant 'main', for example to 'wide' or 'tall'."))
+        elif not isinstance(name, str) or not name:
+            problems.append(Problem("bad_type", "variants", f"variant name {name!r} is not a name",
+                                    "Name each variant with a word such as 'tall'."))
+        if isinstance(v, dict):
+            continue
+        if not (isinstance(v, (list, tuple)) and len(v) == 2 and all(_whole(n) and n > 0 for n in v)):
+            problems.append(Problem("bad_type", where, f"{v!r} is not a frame size or a spec",
+                                    f"Set {where} to [width, height] in pixels, such as [1080, 1920], or to a spec."))
+    if not (_number(scale) and scale > 0):
+        problems.append(Problem("bad_type", "scale", f"scale {scale!r} is not a positive number",
+                                "Set scale to a part of the frame size, such as 0.5."))
+    if not (_whole(max_frames) and max_frames >= 1):
+        problems.append(Problem("bad_type", "max_frames", f"max_frames {max_frames!r} is not a whole number from 1",
+                                "Set max_frames to the most key frames to render, such as 16."))
+    if beats is not None and not (isinstance(beats, (list, tuple)) and all(_whole(b) and b >= 0 for b in beats)):
+        problems.append(Problem("bad_type", "beats", f"beats {beats!r} is not a list of frames",
+                                "Set beats to a list of frame numbers, such as [0, 12, 24], or leave it out."))
+    if subtitles is not None and not (isinstance(subtitles, (list, tuple))
+                                      and all(isinstance(s, (str, Path)) for s in subtitles)):
+        problems.append(Problem("bad_type", "subtitles", f"subtitles {subtitles!r} is not a list of files",
+                                "Set subtitles to a list of subtitle file paths, such as ['captions.srt'], "
+                                "or leave it out."))
+    return problems
+
+
 def review(spec: dict, fps: float, out_dir: str | Path, context: dict | None = None,
            variants: dict[str, Any] | None = None, backend: Any = None, subtitles: list[str] | None = None,
            beats: list[int] | None = None, scale: float = 0.5, max_frames: int = 16, phone: bool = True,
@@ -136,6 +232,12 @@ def review(spec: dict, fps: float, out_dir: str | Path, context: dict | None = N
     from ..variants import reframe
     from .phone import phone_sheet
     from .preflight import preflight
+    wrong = _check_arguments(spec, fps, variants, subtitles, beats, scale, max_frames)
+    if wrong:
+        main = Version(MAIN, spec if isinstance(spec, dict) else {}, skipped=[ARGUMENTS_WRONG])
+        r = Review(wrong, [], {MAIN: main})
+        r.summary = _summary(r)
+        return r
     root = Path(out_dir)
     root.mkdir(parents=True, exist_ok=True)
     errors: list[Problem] = []
@@ -211,8 +313,9 @@ def _summary(r: Review) -> str:
     parts = []
     for v in r.versions.values():
         size = "x".join(str(n) for n in v.spec.get("frame_size") or []) or "project size"
+        state = "not reviewed" if ARGUMENTS_WRONG in v.skipped else "not valid"
         parts.append(f"{v.name} ({size}): " + (f"{v.operations} operation(s), {len(v.frames)} key frames"
-                                               if v.valid else "not valid"))
+                                               if v.valid else state))
     head = "ready" if r.ready else f"not ready: {len(r.errors)} error(s)"
     return f"{head}, {len(r.warnings)} warning(s); " + "; ".join(parts)
 

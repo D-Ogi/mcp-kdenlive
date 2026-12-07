@@ -3,7 +3,8 @@
 Renders a white ``color:`` producer with a ``qtblend`` filter whose ``rect`` opacity comes
 from ``compile_transform``, writes RGBA PNG frames, and compares the alpha of one pixel per
 frame with ``ease_value`` within 0.02. Skipped when melt or Pillow is missing.
-Set MELT_BIN to use another melt; frames go to EDIT_SPEC_TMP (default F:/kdenlive-work/tmp/edit-spec).
+Set MELT_BIN to use another melt; frames go to EDIT_SPEC_TMP
+(default: a folder in the test run's own temp folder, so two runs at once never share it).
 """
 
 import os
@@ -33,7 +34,8 @@ def render_alpha(rect: str, name: str) -> list[float]:
     env = dict(os.environ, PATH=str(MELT.parent) + os.pathsep + os.environ.get("PATH", ""))
     cmd = [str(MELT), "-profile", "atsc_720p_25", "color:white", f"out={FRAMES}",
            "-filter", "qtblend", f"rect={rect}",
-           "-consumer", f"avformat:{out / 'f%03d.png'}", "vcodec=png", "pix_fmt=rgba", "width=64", "height=36"]
+           "-consumer", f"avformat:{out / 'f%03d.png'}", "vcodec=png", "pix_fmt=rgba", "width=64", "height=36",
+           "mlt_image_format=rgba"]
     subprocess.run(cmd, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=120, check=True)
     files = sorted(out.glob("f*.png"))
     assert len(files) == FRAMES + 1, f"melt wrote {len(files)} frames"

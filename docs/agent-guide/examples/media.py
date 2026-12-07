@@ -115,4 +115,27 @@ def picture(out: Path, name: str = "still", size: tuple[int, int] = (1600, 900),
     return path.as_posix()
 
 
-__all__ = ["FPS", "SIZE", "clicks", "footage", "footage_with_sound", "hit", "picture", "tone", "tracks"]
+def bar(out: Path, name: str, box: tuple[int, int, int, int], colour: str) -> str:
+    """A PNG of the frame size, transparent except a bar at ``box`` (x, y, w, h): a picture clip is
+    scaled to fit the frame, so a bar picture of the bar's own size would fill the frame's width."""
+    from PIL import Image, ImageDraw
+    path = Path(out) / f"{name}.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    im = Image.new("RGBA", SIZE, (0, 0, 0, 0))
+    x, y, w, h = box
+    ImageDraw.Draw(im).rectangle([x, y, x + w - 1, y + h - 1], fill=colour)
+    im.save(path)
+    return path.as_posix()
+
+
+def ink_box(png: str | Path, keep) -> tuple[int, int, int, int] | None:
+    """(left, top, right, bottom) of the pixels of ``png`` for which ``keep(r, g, b)`` is true, or None."""
+    import numpy as np
+    from PIL import Image
+    a = np.asarray(Image.open(png).convert("RGB")).astype(int)
+    ys, xs = np.nonzero(keep(a[..., 0], a[..., 1], a[..., 2]))
+    return (int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())) if len(xs) else None
+
+
+__all__ = ["FPS", "SIZE", "bar", "clicks", "footage", "footage_with_sound", "hit", "ink_box", "picture", "tone",
+           "tracks"]

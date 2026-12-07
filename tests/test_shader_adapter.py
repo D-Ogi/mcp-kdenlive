@@ -3,7 +3,7 @@
 Text tests need nothing. Render tests need melt with the placebo.shader filter and Pillow
 (MELT_BIN, default F:/CraftRoot/bin/melt.exe) and are skipped otherwise. Renders are small
 (320x180, at most 5 frames) because the GPU is shared; output goes to SHADER_TMP
-(default F:/kdenlive-work/tmp/shaders).
+(default: a folder in the test run's own temp folder, so two runs at once never share it).
 """
 
 import json
@@ -280,10 +280,15 @@ def render_frames(case: str, producer: str, effects: list, frames: int = 1, valu
         effect.write(out / f"fx{i}")
         last = i == len(effects) - 1
         cmd += melt_args(effect, values=values if last else None, time=time if last else None)
-    cmd += ["-consumer", f"avformat:{out / 'f%03d.png'}", "vcodec=png", "pix_fmt=rgba"]
+    cmd += ["-consumer", f"avformat:{out / 'f%03d.png'}", "vcodec=png", "pix_fmt=rgba", "mlt_image_format=rgba"]
     env = dict(os.environ, PATH=str(MELT.parent) + os.pathsep + os.environ.get("PATH", ""))
+    import time
+
+    from mcp_kdenlive.melt_paths import log_run
+    t0 = time.perf_counter()
     proc = subprocess.run(cmd, env=env, capture_output=True, timeout=180, stdin=subprocess.DEVNULL)
     (out / "melt.log").write_bytes(proc.stdout + proc.stderr)
+    log_run(cmd, proc.returncode, proc.stdout + proc.stderr, time.perf_counter() - t0)  # kept past a rerun
     files = sorted(out.glob("f*.png"))
     assert len(files) == frames, f"melt wrote {len(files)} frames, see {out / 'melt.log'}"
     return [image.open(f).convert("RGBA") for f in files]

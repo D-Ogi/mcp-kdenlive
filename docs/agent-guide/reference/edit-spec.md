@@ -22,7 +22,7 @@ Seconds become frames with half-up rounding: `floor(seconds * fps + 0.5)`.
 | clip | `track` | yes | A track `id`. |
 | clip | `start` | yes | Position on the timeline (see below). |
 | clip | `duration` | yes | Time value. The clip covers `[start, start + duration)`. |
-| clip | `in` | no | Source in point, default 0. |
+| clip | `in` | no | Source in point, default 0; `"shot:3"` is the first frame of shot 3 of a video source (shots count from 0; `sources.md`). |
 | clip | `speed` | no | Default 1.0. |
 | clip | `animate` | no | Motion tracks, see `animate.md`. |
 | clip | `effects` | no | Effects in order, first applied first: blur, brightness, saturation, tint, crop, mask, fades, shaders; see `effects.md`. |
@@ -63,7 +63,7 @@ Two ways to write a variable speed (MLT's `timeremap` link; Kdenlive's time rema
 `"pitch": true` keeps the sound's pitch. `speed` with a remap, a remap and a speed lane on one clip, a remap
 on a still, and `pitch` without a remap are refused. The map must stay inside the source
 (`remap_past_source`, `remap_before_source`). When the source file exists, `validate` reads its length once
-(`sources.source_length`, cached by path and modification time) and also refuses an `in` plus duration past
+(`sources.source_length`, from the source index, cached by path, modification time and size) and also refuses an `in` plus duration past
 its end (`in_past_source`) and a mix tail the file does not have; `preflight` lists the files it could not
 read under what it did not check. Effect and motion keys count timeline frames from the clip
 start, as without a remap. A mix INTO a remapped clip is refused (`remap_mix_head`: its chain has no frames
@@ -539,6 +539,7 @@ Text in braces is filled in at run time.
 | `bad_type` | validate.py | Set {where}.id to a name such as 'intro'. |
 | `bad_type` | validate.py | Set {where}.label to a text label. |
 | `bad_type` | validate.py | Set {where}.source to the media file path. |
+| `bad_type` | validate.py | Set {where}.track to one track id as a string, one of {', '.join(tracks) or '(none)'}. |
 | `bad_value` | validate.py | Set {where}.focus to [x, y] with x and y from 0 to 1 (0.5, 0.5 is the centre of the source). |
 | `cycle` | positions.py | Change the start or at of {cycle[0]} to a position that does not depend on {cycle[-2]}. |
 | `duplicate_id` | validate.py | Change {where}.id to a unique name. |
@@ -550,7 +551,7 @@ Text in braces is filled in at run time.
 | `fps_mismatch` | validate.py | Set spec.fps to {fps} or remove it; times are counted in project frames. |
 | `frame_size_mismatch` | validate.py | Set spec.frame_size to {list(frame_size)} or remove it. |
 | `id_taken_by_manual_clip` | plan.py | Change the id of clip '{c['id']}' to a unique name. |
-| `in_past_source` | validate.py | Shorten {w} to at most {room} frames, or lower its in. |
+| `in_past_source` | validate.py | Shorten {w} to at most {room} frames{or_in}. |
 | `keyframe_order` | remap.py | Sort {w} by 'at' and give each key a different time. |
 | `keyframe_outside` | remap.py | Set {kw}.at between 0 and the clip's duration. |
 | `marker_frame_taken` | plan.py | Change the at of marker '{m['label']}' to another frame. |

@@ -79,11 +79,91 @@ def test_two_mounts_do_not_collide_and_anchors_to_a_mount_mean_the_whole_span():
 def test_lower_third_staggers_text_and_takes_mount_duration():
     spec = spec_with(lower(start="2s", duration="3s"))
     assert resolved(spec) == {"lt.bar": ("V2", 50, 75), "lt.text": ("V3", 54, 71)}
-    bar = clips_by_id(expand(spec, fps=FPS)[0])["lt.bar"]
-    assert bar["animate"][0]["from"] == -600
+    bar = clips_by_id(expand(spec, fps=FPS)[0])["lt.bar"]  # the default bar: its mask slides in
+    assert bar["effects"][0]["animate"][0]["from"] == -480
     right = clips_by_id(expand(spec_with(lower(values={"text_source": "n.kdenlivetitle", "side": "right"})),
                                fps=FPS)[0])["lt.bar"]
-    assert right["animate"][0]["from"] == 600
+    assert right["effects"][0]["animate"][0]["from"] == 720
+    picture = clips_by_id(expand(spec_with(lower(values={"text_source": "n.kdenlivetitle", "bar_source": "b.png",
+                                                         "side": "right"})), fps=FPS)[0])["lt.bar"]
+    assert picture["animate"][0]["from"] == 600 and picture["effects"] == []
+
+
+@pytest.mark.parametrize("size, box", [((1920, 1080), (120, 829.98, 998.4, 129.6)),
+                                       ((1080, 1920), (67.5, 1475.52, 561.6, 230.4))])
+def test_lower_third_as_it_comes_is_a_colour_bar_sized_for_the_frame(size, box):
+    """E32 g: without bar_source the bar was a file that did not exist (lower_third_bar.png)."""
+    spec = dict(spec_with(lower()), frame_size=list(size))
+    assert validate(spec, FPS, CTX) == []
+    bar = clips_by_id(expand(spec, fps=FPS)[0])["lt.bar"]
+    assert bar["source"] == "color:#1d3557"
+    [mask] = bar["effects"]
+    assert mask["effect"] == "mask" and tuple(mask["params"][k] for k in ("x", "y", "w", "h")) == box
+    assert mask["animate"][0]["to"] == box[0] and [t["property"] for t in bar["animate"]] == ["opacity"]
+    backend = MemoryBackend(fps=FPS, frame_size=size)
+    assert apply_edit(backend, spec, FPS, CTX).ok
+    assert apply_edit(backend, spec, FPS, CTX).operations == []  # the second apply changes nothing
+
+
+def test_lower_third_without_a_frame_size_in_the_spec_takes_the_project_s():
+    """E32 g: the bar was sized for 1920 x 1080 in a 1080 x 1920 project when the spec named no frame size."""
+    spec = spec_with(lower())
+    backend = MemoryBackend(fps=FPS, frame_size=(1080, 1920))
+    assert apply_edit(backend, spec, FPS, CTX).ok
+    bar = next(c for c in describe(backend)["clips"] if c["id"] == "lt.bar")
+    assert bar["effects"][0]["params"]["w"] == 561.6
+    assert apply_edit(backend, spec, FPS, CTX).operations == []
+    folded, problems = fold(describe(backend))
+    assert problems == [] and [c.get("component") for c in folded["clips"]] == ["lower_third"]
+
+
+def test_lower_third_takes_a_bar_colour_or_a_bar_picture():
+    colour = clips_by_id(expand(spec_with(lower(values={"text_source": "n.kdenlivetitle", "bar_color": "#e63946"})),
+                                fps=FPS)[0])["lt.bar"]
+    assert colour["source"] == "color:#e63946"
+    picture = clips_by_id(expand(spec_with(lower(values={"text_source": "n.kdenlivetitle", "bar_source": "b.png"})),
+                                 fps=FPS)[0])["lt.bar"]
+    assert picture["source"] == "b.png" and picture["effects"] == []
+
+
+def _one_var(var: dict, clip: dict) -> dict:
+    return {"id": "c", "variables": [var], "tracks": ["v"], "clips": [dict({"id": "a", "track": "v", "start": 0,
+                                                                           "duration": 25}, **clip)]}
+
+
+def _expanded(component: dict, values: dict, size=(1920, 1080)) -> dict:
+    spec = {"frame_size": list(size), "tracks": [{"id": "V1", "kind": "video"}], "components": [component],
+            "clips": [{"component": "c", "id": "m", "start": 0, "tracks": {"v": "V1"}, "values": values}]}
+    out, problems = expand(spec, fps=FPS)
+    assert problems == []
+    return out["clips"][0]
+
+
+def test_frame_size_times_and_plus_in_a_component():
+    """E32 g: a component sizes a clip for the spec's frame size."""
+    c = _one_var({"id": "src", "type": "path"},
+                 {"source": "${src}", "effects": [{"id": "m", "effect": "mask", "params": {
+                     "x": {"var": "frame_width", "times": 0.5, "plus": -10}, "y": {"var": "frame_height", "times": 0.25},
+                     "w": 20, "h": 10}}]})
+    assert check_component(c, FPS) == []
+    assert _expanded(c, {"src": "a.png"})["effects"][0]["params"] == {"x": 950, "y": 270, "w": 20, "h": 10}
+    assert _expanded(c, {"src": "a.png"}, (1080, 1920))["effects"][0]["params"]["y"] == 480
+
+
+def test_an_optional_variable_and_a_map_with_a_wildcard():
+    c = _one_var({"id": "pic", "type": "path", "default": None},
+                 {"source": {"var": "pic", "map": {"null": "color:#000000", "*": "${pic}"}}})
+    assert check_component(c, FPS) == []
+    assert _expanded(c, {})["source"] == "color:#000000"
+    assert _expanded(c, {"pic": "p.png"})["source"] == "p.png"
+
+
+def test_times_on_a_value_that_is_not_a_number_is_a_problem():
+    c = _one_var({"id": "src", "type": "path"}, {"source": "${src}", "in": {"var": "src", "times": 2}})
+    spec = {"tracks": [{"id": "V1", "kind": "video"}], "components": [c],
+            "clips": [{"component": "c", "id": "m", "start": 0, "tracks": {"v": "V1"}, "values": {"src": "a.png"}}]}
+    problems = validate(spec, FPS)
+    assert problems and all(p.fix for p in problems) and any("not a number" in p.message for p in problems)
 
 
 def test_beat_montage_cuts_on_beats():
@@ -297,7 +377,7 @@ def test_changing_one_value_changes_only_dependent_operations():
     spec["clips"][1]["values"]["side"] = "right"
     ops = apply_edit(backend, spec, FPS, CTX).operations
     assert sorted((op.kind, op.target) for op in ops) == [
-        ("set_animation", "lt.bar"), ("set_animation", "lt.text"), ("set_note", "lt.bar"), ("set_note", "lt.text")]
+        ("set_animation", "lt.text"), ("set_effect", "lt.bar"), ("set_note", "lt.bar"), ("set_note", "lt.text")]
     spec["clips"][0]["values"]["hold"] = "3s"  # the title grows, so the lower third moves after it
     ops = apply_edit(backend, spec, FPS, CTX).operations
     assert sorted({op.target for op in ops}) == ["a.title", "lt.bar", "lt.text"]

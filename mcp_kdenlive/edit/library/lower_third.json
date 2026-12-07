@@ -1,21 +1,36 @@
 {
   "id": "lower_third",
-  "description": "A bar slides in, then the text follows 0.15 s later; both fade out at the end.",
+  "description": "A bar slides in, then the text follows 0.15 s later; both fade out at the end. Without bar_source the bar is a colour clip cut to a box in the lower left by a rect mask, sized for the spec's frame size.",
   "variables": [
     {"id": "text_source", "type": "path", "label": "Title file with the name"},
-    {"id": "bar_source", "type": "path", "default": "lower_third_bar.png", "label": "Bar image"},
+    {"id": "bar_color", "type": "color", "default": "#1d3557", "label": "Bar colour (when there is no bar picture)"},
+    {"id": "bar_source", "type": "path", "default": null, "label": "Bar picture, frame-sized (optional; replaces the colour bar)"},
     {"id": "side", "type": "enum", "options": ["left", "right"], "default": "left", "label": "Side the bar enters from"}
   ],
   "duration": "4s",
   "tracks": ["bar", "text"],
   "clips": [
-    {"id": "bar", "source": "${bar_source}", "track": "bar", "start": 0, "duration": "${duration}",
-     "animate": [
-       {"property": "x", "from": {"var": "side", "map": {"left": -600, "right": 600}}, "to": 0,
-        "duration": "0.4s", "ease": "power3.out"},
-       {"property": "opacity", "keyframes": [
-         {"at": 0, "value": 1}, {"at": "${duration}-0.3s", "value": 1},
-         {"at": "${duration}", "value": 0, "ease": "power1.in"}]}]},
+    {"id": "bar", "source": {"var": "bar_source", "map": {"null": "color:${bar_color}", "*": "${bar_source}"}},
+     "track": "bar", "start": 0, "duration": "${duration}",
+     "effects": {"var": "bar_source", "map": {"*": [], "null": [
+       {"id": "bar_box", "effect": "mask", "params": {
+          "x": {"var": "frame_width", "times": 0.0625}, "y": {"var": "frame_height", "times": 0.7685},
+          "w": {"var": "frame_width", "times": 0.52}, "h": {"var": "frame_height", "times": 0.12}},
+        "animate": [
+          {"property": "x", "from": {"var": "side", "map": {"left": {"var": "frame_width", "times": -0.25},
+                                                         "right": {"var": "frame_width", "times": 0.375}}},
+           "to": {"var": "frame_width", "times": 0.0625}, "duration": "0.4s", "ease": "power3.out"}]}]}},
+     "animate": {"var": "bar_source", "map": {
+       "null": [
+         {"property": "opacity", "keyframes": [
+           {"at": 0, "value": 1}, {"at": "${duration}-0.3s", "value": 1},
+           {"at": "${duration}", "value": 0, "ease": "power1.in"}]}],
+       "*": [
+         {"property": "x", "from": {"var": "side", "map": {"left": -600, "right": 600}}, "to": 0,
+          "duration": "0.4s", "ease": "power3.out"},
+         {"property": "opacity", "keyframes": [
+           {"at": 0, "value": 1}, {"at": "${duration}-0.3s", "value": 1},
+           {"at": "${duration}", "value": 0, "ease": "power1.in"}]}]}}},
     {"id": "text", "source": "${text_source}", "track": "text", "start": "with:bar+0.15s",
      "duration": "${duration}-0.15s",
      "animate": [

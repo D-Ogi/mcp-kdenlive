@@ -1,7 +1,8 @@
 """Tests for mcp_kdenlive.checks.technical with short ffmpeg lavfi videos.
 
 Needs ffmpeg and ffprobe on PATH (skipped otherwise). Videos are 160x90, 25 fps, 3 s and are
-written to CHECKS_TMP (default F:/kdenlive-work/tmp/checks).
+written to CHECKS_TMP
+(default: a folder in the test run's own temp folder, so two runs at once never share it).
 """
 
 import os

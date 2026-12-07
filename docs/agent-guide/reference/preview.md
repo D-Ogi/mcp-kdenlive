@@ -47,6 +47,16 @@ start; the whole 10 s three-track spec at half size 4 s. Frames are drawn at the
 scaled with PIL, because a melt consumer `width`/`height` goes through YUV (pure red 255 comes
 out 233); the video is H.264 at sides that are a multiple of 4.
 
+A loaded machine gives the same pictures, only slower, with one known exception: a picture the
+transform shrinks to a few pixels (`thin_picture`) can draw a few rows more or less from one run to
+the next (a 300 x 12 picture at scale 0.3: 1 bright row in 59 of 80 renders, 8 at once; 0 to 6 in the
+others). Every render names its image format
+(`mlt_image_format=yuv422`): without it, MLT on Windows let two threads race for the format (the
+read-ahead thread starts before the avformat consumer sets `rgb`), and beside a full test run 44
+of 720 renders of a fade drew luma 24 in place of 14; with it, 0 of 480. `render_video` uses two
+render threads, but one for a spec with a shader: with two, melt crashed in 7 of 160 such renders
+on a loaded machine (libplacebo's Vulkan device), with one in 0 of 160.
+
 `compare_with_render` gives the mean difference per frame, the worst frame and, per frame, the
 cell of a 16 x 9 grid that differs most (`boxes`, `worst_box` in render pixels: a grid cell, so
 H.264 noise does not spread it), and writes `heatmap`: the worst frame as preview, render and

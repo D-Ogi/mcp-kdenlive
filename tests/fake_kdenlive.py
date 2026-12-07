@@ -115,6 +115,54 @@ def _as_kdenlive_writes(params: dict) -> dict:
     return out
 
 
+def _value_at(keys: list[tuple[int, str, str]], frame: int) -> str:
+    """A parameter's value at ``frame`` from its keys: held before the first and after the last key, linear
+    between two numeric keys (live interpolates by the key type), else the earlier key's text."""
+    if frame <= keys[0][0]:
+        return keys[0][2]
+    for (fa, _, ta), (fb, _, tb) in zip(keys, keys[1:]):
+        if fa <= frame <= fb:
+            if not (_numbers(ta) and _numbers(tb)) or len(ta.split()) != len(tb.split()):
+                return ta
+            t = (frame - fa) / (fb - fa)
+            return " ".join(f"{float(x) + (float(y) - float(x)) * t:.6g}" for x, y in zip(ta.split(), tb.split()))
+    return keys[-1][2]
+
+
+def _aligned_keys(params: dict, written: str) -> dict:
+    """As the fork's ``set_effect_param`` after ``written`` got a new value: the other keyed
+    parameters first lose the keys (never the first) that only repeat the value of the keys around them, at
+    frames ``written`` has no key at; then every keyed parameter gets a key at every frame any of them has
+    one, holding the parameter's own value there, with the ease letter the others have at that frame.
+    Kdenlive keeps those frames equal, and a trim takes one parameter's frames for all."""
+    from mcp_kdenlive.edit.animate import param_keys
+    keyed = {k: param_keys(v) for k, v in params.items() if isinstance(v, str) and param_keys(v)}
+    if len(keyed) < 2 or written not in keyed:
+        return params
+    keep = {f for f, _, _ in keyed[written]}
+    for name, keys in keyed.items():
+        if name == written:
+            continue
+        kept = [keys[0]]
+        for i, key in enumerate(keys[1:], start=1):
+            after = keys[i + 1][2] if i + 1 < len(keys) else key[2]
+            if key[0] in keep or not (kept[-1][2] == key[2] == after):
+                kept.append(key)
+        keyed[name] = kept
+    eases: dict[int, str] = {}
+    for keys in keyed.values():
+        for f, e, _ in keys:
+            eases.setdefault(f, e)
+    out = dict(params)
+    for name, keys in keyed.items():
+        have = {f for f, _, _ in keys}
+        merged = sorted(keys + [(f, eases[f], _value_at(keys, f)) for f in eases if f not in have])
+        text = ";".join(f"{f}{e}={t}" for f, e, t in merged)
+        if param_keys(text) != param_keys(params[name]):
+            out[name] = text
+    return out
+
+
 def _plain(v):
     return [_plain(x) for x in v] if isinstance(v, (list, tuple)) else v
 
@@ -670,7 +718,7 @@ class FakeClient:
             return False
         self._change("set_effect_param", clip_id, effect_id, param_name, value)
         self.effects[clip_id][effect_id][param_name] = value
-        self.effects[clip_id][effect_id] = _as_kdenlive_writes(self.effects[clip_id][effect_id])
+        self.effects[clip_id][effect_id] = _aligned_keys(_as_kdenlive_writes(self.effects[clip_id][effect_id]), param_name)
         return True
 
     def get_effect_param(self, clip_id, effect_id, param_name):
@@ -751,17 +799,38 @@ class FakeClient:
                     parts.append(part)
                 params[name] = ";".join(parts)
 
-    def add_mix(self, clip_id_a, clip_id_b, duration_frames):
+    def _sound_part(self, kid):
+        """The member of a clip's group on an audio track, or None."""
+        if kid not in self.clips or self.clips[kid]["group"] is None:
+            return None
+        return next((m for m in self._group(kid) if m != kid and self._track(self.clips[m]["trackId"])["audio"]
+                     and not self._track(self.clips[kid]["trackId"])["audio"]), None)
+
+    def _can_mix(self, clip_id_a, clip_id_b, duration_frames):
         a, b = self.clips.get(clip_id_a), self.clips.get(clip_id_b)
-        if not a or not b or a["position"] + a["duration"] != b["position"] or clip_id_b in self.mixes:
+        if not a or not b or a["trackId"] != b["trackId"] or a["position"] + a["duration"] != b["position"] \
+                or clip_id_b in self.mixes:
             return False
-        before, after = duration_frames - duration_frames // 2, duration_frames // 2
         lost = self.lose_slipped_in and b.get("slipped")
-        if (0 if lost else b["in"]) < before:
+        return (0 if lost else b["in"]) >= duration_frames - duration_frames // 2
+
+    def add_mix(self, clip_id_a, clip_id_b, duration_frames):
+        """As the 26.12 fork (fork's entry of 2026-12-07 10:55): on two clips with sound parts the
+        sound parts get the same mix, in the same undo step."""
+        if not self._can_mix(clip_id_a, clip_id_b, duration_frames):
             return False
         self._change("add_mix", clip_id_a, clip_id_b, duration_frames)
         self._reinserted(clip_id_a)
         self._reinserted(clip_id_b)
+        self._make_mix(clip_id_a, clip_id_b, duration_frames)
+        sa, sb = self._sound_part(clip_id_a), self._sound_part(clip_id_b)
+        if sa is not None and sb is not None and self._can_mix(sa, sb, duration_frames):
+            self._make_mix(sa, sb, duration_frames)
+        return True
+
+    def _make_mix(self, clip_id_a, clip_id_b, duration_frames):
+        a, b = self.clips[clip_id_a], self.clips[clip_id_b]
+        before, after = duration_frames - duration_frames // 2, duration_frames // 2
         self._move_edge_keys(clip_id_b, b["in"], b["in"] - before)
         self._move_edge_keys(clip_id_a, a["in"] + a["duration"] - 1, a["in"] + a["duration"] - 1 + after)
         b["position"] -= before
@@ -769,7 +838,6 @@ class FakeClient:
         b["duration"] += before
         a["duration"] += after
         self.mixes[clip_id_b] = (clip_id_a, duration_frames)
-        return True
 
     def get_mix_params(self, clip_id):
         if clip_id not in self.clips:
@@ -779,12 +847,21 @@ class FakeClient:
                 "params": dict(self.mix_params.get(clip_id, {}))}
 
     def set_mix_duration(self, clip_id, new_duration):
+        """Only this clip's mix: the mix of its sound part stays (as Kdenlive's own mix panel). A size
+        that does not fit the source frames beyond the cut changes nothing and still returns True
+        (``scriptSetMixDuration`` ignores the result of ``requestResizeMix``; fork's entry of 10:55)."""
         if clip_id not in self.mixes or new_duration < 1:
             return False
         a_id, d = self.mixes[clip_id]
         a, b = self.clips[a_id], self.clips[clip_id]
         old_before, old_after = d - d // 2, d // 2
         before, after = new_duration - new_duration // 2, new_duration // 2
+        # As the fork: a duration the footage does not allow is refused and changes nothing. Live
+        # measured both sides with a file source (right clip short, left clip short). Colour and title clips,
+        # which Kdenlive can stretch: GUESS, they are limited here by their bin duration as file clips are
+        if (b["in"] + old_before - before < 0
+                or a["in"] + a["duration"] + after - old_after > self.bin[a["binId"]]["duration"]):
+            return False
         self._change("set_mix_duration", clip_id, new_duration)
         self._move_edge_keys(clip_id, b["in"], b["in"] + old_before - before)
         self._move_edge_keys(a_id, a["in"] + a["duration"] - 1, a["in"] + a["duration"] - 1 + after - old_after)

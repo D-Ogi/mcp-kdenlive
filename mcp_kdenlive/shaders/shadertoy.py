@@ -525,8 +525,13 @@ def compile_check(effect: ShaderEffect, melt: str | Path | None = None, timeout:
     hook = base64.b64encode(effect.hook_text.encode("utf-8")).decode("ascii")
     cmd = [str(exe), "color:0xffffffff", "out=0", "-filter", "placebo.shader", f"shader_text=base64:{hook}",
            "-consumer", f"avformat:{os.devnull}", "f=null", "vcodec=rawvideo", "width=64", "height=36"]
+    import time
+
+    from ..melt_paths import log_run
+    t0 = time.perf_counter()
     proc = subprocess.run(cmd, env=env, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
     log = (proc.stdout + proc.stderr).decode("utf-8", "replace")
+    log_run(cmd, proc.returncode, log, time.perf_counter() - t0)
     if "placebo.shader" in log and ("failed to load" in log.lower() or "not found" in log.lower()):
         return [Problem("filter_missing", "melt", "melt has no placebo.shader filter",
                         "Install the MLT build with the placebo module and point MELT_BIN at its melt.exe.")]

@@ -1,4 +1,4 @@
-"""scripts/live_all.py (board rule 8): counting, time limit, the scratch project, one table, exit code."""
+"""scripts/live_all.py: counting, time limit, the scratch project, one table, exit code."""
 
 from __future__ import annotations
 

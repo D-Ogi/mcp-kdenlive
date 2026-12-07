@@ -126,6 +126,12 @@ iris = {"id": "iris", "effect": "mask",
   again, `remove_mix` takes only the mix away and both clips get their lengths back (Kdenlive
   26.12 fork; an older program deletes the clip, so the apply is rolled back with a message).
   A mix whose clip is deleted goes with it.
+- Clips with sound parts: Kdenlive's `add_mix` mixes the grouped sound parts too, but
+  `set_mix_duration` and `remove_mix` on the clip change only the clip's mix (as Kdenlive's
+  own mix panel). So `KdenliveBackend` also resizes or removes the mix of the sound part, and
+  reads `get_mix_params` back for both: a size that does not fit changes nothing, and
+  `set_mix_duration` answers False for it (builds before the fork's fix answered True). `describe` shows one mix, on the later clip; the sound parts
+  start and end with their clips.
 - Effects and motion during a mix: a clip's effects cover the whole clip, so they also apply in
   the head and tail the mix adds. Keys count from the clip's start at the cut: in the head the
   first key's value holds. Kdenlive itself moves the key at a clip's old in or out point when a

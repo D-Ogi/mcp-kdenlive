@@ -1,5 +1,5 @@
 """Live rows of speed, time remap, clip identity, colour clips and the render tool (LIVE_TEST.md rows 49,
-61, 62, 64, 65, 68 to 72), one step per row.
+61, 62, 64, 65, 68 to 72, 74, 77), one step per row.
 
     python scripts/live_speed.py --work F:/kdenlive-work/tmp/live_all/live_speed
 
@@ -190,6 +190,34 @@ def remap_hold_and_back():
     same = all(kd == melt for kd, melt in shown.values())
     ok = r.ok and held and back and same
     return ok, f"{said(r)}; frame: (Kdenlive, preview) source frame {shown}"
+
+
+@steps.add(77, "a clip with in shot:2 starts on the first frame of shot 2, as in the preview; a second apply "
+               "changes nothing")
+def shot_in():
+    import subprocess
+
+    from mcp_kdenlive.audio_analysis.decode import tool
+    from mcp_kdenlive.sources import shot_start
+    live.clear()
+    src = live.work / "shots.mp4"
+    if not src.exists():  # red 1 s, green 1 s, blue 2 s: shots start at 0, 1 and 2 s
+        parts = [f"color=c={c}:s=320x180:r={live.fps}:d={d}" for c, d in (("red", 1), ("green", 1), ("blue", 2))]
+        args = [tool("ffmpeg"), "-v", "error", "-y"]
+        for p in parts:
+            args += ["-f", "lavfi", "-i", p]
+        subprocess.run(args + ["-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1[v]", "-map", "[v]", "-pix_fmt",
+                               "yuv420p", str(src)], check=True, stdin=subprocess.DEVNULL)
+    clip = {"id": "shot", "source": src.as_posix(), "track": "V1", "start": 0, "duration": 25, "in": "shot:2"}
+    want, problem = shot_start(clip["source"], "shot:2", live.fps, "clip 'shot'")
+    r = live.apply([clip])
+    again = live.apply([clip])
+    got = live.clips().get("shot", {})
+    diff, detail = live.frame_difference(spec_of([clip]), 0, "shot_in")
+    ok = (problem is None and r.ok and again.ok and not again.operations and got.get("in") == want
+          and diff < LOOKS_THE_SAME)
+    return ok, (f"{said(r)}; in {got.get('in')} (shot 2 starts at {want}); second apply "
+                f"{len(again.operations)} operation(s); {detail}")
 
 
 def main() -> int:

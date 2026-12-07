@@ -1,4 +1,4 @@
-"""The hold, enforced by the test run (board item E11).
+"""The hold, enforced by the test run: no melt, ffmpeg or ffprobe while a measurement runs.
 
 A hold file says when the shared disk must stay quiet (a measurement runs). Its first line is:
 

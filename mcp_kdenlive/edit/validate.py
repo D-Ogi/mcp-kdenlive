@@ -224,6 +224,9 @@ def find_overlaps(clips: list[dict]) -> list[tuple[dict, dict, int, int]]:
 
 def _int_field(clip: dict, name: str, default: Any, fps: float, where: str,
                problems: list[Problem]) -> int | None:
+    value = clip.get(name)
+    if name == "in" and isinstance(value, str) and value.strip().startswith("shot:"):
+        return None  # a shot that did not resolve: resolve_positions gave its problem
     try:
         return parse_time(clip.get(name, default), fps)
     except TimeFormatError as exc:
@@ -232,9 +235,15 @@ def _int_field(clip: dict, name: str, default: Any, fps: float, where: str,
         return None
 
 
+def _listed(spec: dict, name: str) -> list:
+    """``spec[name]`` when it is a list, else an empty list (the structure check gives its ``bad_type``)."""
+    value = spec.get(name)
+    return value if isinstance(value, list) else []
+
+
 def _check_semantics(resolved: dict, fps: float) -> list[Problem]:
     problems: list[Problem] = []
-    tracks = {t["id"]: t.get("kind") for t in resolved.get("tracks", [])
+    tracks = {t["id"]: t.get("kind") for t in _listed(resolved, "tracks")
               if isinstance(t, dict) and isinstance(t.get("id"), str)}
     placed: list[dict] = []
     seq_end = 0
@@ -243,8 +252,16 @@ def _check_semantics(resolved: dict, fps: float) -> list[Problem]:
             continue
         # Index i counts clips after group expansion, so the id is the reliable locator.
         where = f"clip '{clip['id']}'" if isinstance(clip.get("id"), str) else f"clips[{i}]"
+        if "animate" in clip and not isinstance(clip["animate"], list):
+            problems += _check_animate(clip, fps, where, None)  # the checks below read animate as a list
+            continue
         track = clip.get("track")
-        if "track" in clip and track not in tracks:
+        if "track" in clip and not isinstance(track, str):
+            problems.append(Problem("bad_type", f"{where}.track", f"track {track!r} is not a track id",
+                                    f"Set {where}.track to one track id as a string, one of "
+                                    f"{', '.join(tracks) or '(none)'}."))
+            track = None
+        elif "track" in clip and track not in tracks:
             problems.append(Problem("unknown_track", f"{where}.track", f"track {track!r} is not in tracks",
                                     f"Set {where}.track to one of {', '.join(tracks) or '(none)'}, or add it to tracks."))
         source = clip.get("source")
@@ -310,7 +327,7 @@ def _check_semantics(resolved: dict, fps: float) -> list[Problem]:
                                 f"Set the start of '{b['id']}' to 'after:{a['id']}' or move it to another track."))
 
     frames: dict[int, int] = {}
-    for i, marker in enumerate(resolved.get("markers", []) or []):
+    for i, marker in enumerate(_listed(resolved, "markers")):
         if not isinstance(marker, dict):
             continue
         at = marker.get("at")
@@ -399,7 +416,7 @@ def validate(spec: Any, fps: float, context: dict | None = None,
     from .spec import drop_partners
     spec = drop_partners(spec)
     if has_components(spec):
-        expanded, problems = expand(spec, library, fps=fps, context=context)
+        expanded, problems = expand(spec, library, fps=fps, context=context, frame_size=frame_size)
         if problems:
             return problems
         return [_name_mount(p, expanded) for p in validate(expanded, fps, context, frame_size)]
@@ -445,9 +462,10 @@ def source_length_problems(spec: dict, fps: float, context: dict | None = None,
         if length is not None and need > length:
             w = f"clip '{c['id']}'"
             room = max(0, int((length - int(c.get("in", 0))) / speed))
+            or_in = ", or lower its in" if int(c.get("in", 0)) > 0 else ""  # at in 0 there is nothing to lower
             problems.append(Problem("in_past_source", w, f"the clip plays source frames {c.get('in', 0)} to "
                                     f"{need - 1}, and '{c['source']}' has {length} frames (last {length - 1})",
-                                    f"Shorten {w} to at most {room} frames, or lower its in."))
+                                    f"Shorten {w} to at most {room} frames{or_in}."))
     if any(remap_state(c) for c in doc["clips"]):
         problems += [p for p in remap_problems(doc, fps, lookup) if p.code == "remap_past_source"]
     if any(c.get("mix") for c in doc["clips"]):

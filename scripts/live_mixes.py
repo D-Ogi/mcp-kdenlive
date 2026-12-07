@@ -1,4 +1,4 @@
-"""Live rows of mixes and motion keys (LIVE_TEST.md rows 37, 39, 40, 52 to 54, 56), one step per row.
+"""Live rows of mixes and motion keys (LIVE_TEST.md rows 37, 39, 40, 52 to 54, 56, 75), one step per row.
 
     python scripts/live_mixes.py --work F:/kdenlive-work/tmp/live_all/live_mixes
 
@@ -98,6 +98,32 @@ def resize_mix():
     want = cut - (8 - 8 // 2)
     ok = r1.ok and r2.ok and int(params.get("duration", 0)) == 8 and b_pos == want
     return ok, f"{said(r2)}; b starts at {b_pos} (wanted {want}); {params}"
+
+
+@steps.add(75, "a mix of clips with sound is resized and removed with its sound mix; describe shows one mix")
+def sound_mix_change():
+    """E30: Kdenlive's set_mix_duration and remove_mix change only the mix of the clip they are given."""
+    from mcp_kdenlive.edit import apply_edit
+    live.clear()
+    av = live.av()
+    said_all, ok = [], True
+    for mix, want in (({"duration": 20}, 20), ({"duration": 12}, 12), (None, 0)):
+        r = live.apply(pair(mix=mix, a_src=av, b_src=av))
+        parts = live.backend.partners.get("b") or []
+        video, sound = mix_frames("b"), (int((live.client.get_mix_params(parts[0]) or {}).get("duration", 0))
+                                          if parts else -1)
+        got = live.clips()
+        mixes = [c for c in got.values() if c.get("mix")]
+        same = all((got.get(f"{c}.audio", {}).get("start"), got.get(f"{c}.audio", {}).get("duration")) ==
+                   (got.get(c, {}).get("start"), got.get(c, {}).get("duration")) for c in ("a", "b"))
+        spec = {"tracks": tracks("V1", "V2", "A2", "A1"), "clips": pair(mix=mix, a_src=av, b_src=av)}
+        again = apply_edit(live.fresh(), spec, live.fps, dry_run=True).operations
+        step_ok = (r.ok and "one undo step" in r.summary and (video, sound) == (want, want) and same and again == []
+                   and len(mixes) == (1 if want else 0))
+        ok &= step_ok
+        said_all.append(f"mix {want}: {'ok' if step_ok else 'WRONG'} (video {video}, sound {sound}, parts in step "
+                        f"{same}, mixes in describe {len(mixes)}, new session {len(again)} change(s); {said(r)})")
+    return ok, "; ".join(said_all)
 
 
 @steps.add(52, "in a mix head the later clip's effects apply and its first motion key is held; the preview agrees")

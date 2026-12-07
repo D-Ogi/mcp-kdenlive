@@ -1,4 +1,4 @@
-"""Live rows of titles, vector clips, shaders and paths (LIVE_TEST.md rows 25, 41, 43, 50, 55, 57 to 59).
+"""Live rows of titles, vector clips, shaders and paths (LIVE_TEST.md rows 25, 41, 43, 50, 55, 57 to 59, 76).
 
     python scripts/live_titles.py --work F:/kdenlive-work/tmp/live_all/live_titles
 
@@ -180,6 +180,23 @@ def reframed_title():
     ok = r.ok and size_ok and len(centres) >= 2 and all(abs(x - 540) <= 2 for x in centres)
     return ok, (f"{said(r)}; size {size_ok}; {len(centres)} line(s); ink centre x of each line "
                 f"{[round(x) for x in centres]} (frame centre 540)")
+
+
+@steps.add(76, "lower_third as it comes: the colour bar's mask slides in as in the preview; a second apply changes "
+               "nothing")
+def lower_third_bar():
+    from mcp_kdenlive.text import title_clip
+    live.clear()
+    name = title_clip("NOVA", "Arial", 60, live.work / "lower_third", live.fps, clip_id="name",
+                      box=(160, 850, 920, 90), frame_size=live.size)
+    clips = [{"component": "lower_third", "id": "lt", "start": 12, "tracks": {"bar": "V1", "text": "V2"},
+              "values": {"text_source": name["source"]}}]
+    r = live.apply(clips)
+    again = live.apply(clips)
+    diffs = {f: live.frame_difference(spec_of(clips), f, "lower_third")[0] for f in (13, 17, 25)}
+    ok = r.ok and again.ok and not again.operations and all(d < LOOKS_THE_SAME for d in diffs.values())
+    return ok, (f"{said(r)}; second apply {len(again.operations)} operation(s); worst block per frame "
+                f"{ {f: round(d, 1) for f, d in diffs.items()} }")
 
 
 def main() -> int:

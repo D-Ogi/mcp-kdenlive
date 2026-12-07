@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import hold as _hold  # noqa: E402  (the hold of board rule 13, item E11)
+import hold as _hold  # noqa: E402  (no melt, ffmpeg or ffprobe while a measurement runs)
 
 BOTH_TRANSPORTS = {"test_kdenlive_backend", "test_mixes", "test_sound", "test_effects", "test_edit_spec",
                    "test_edit_spec_tools", "test_batch_backend", "test_colour_clips", "test_clock_keys",
@@ -37,9 +37,49 @@ def no_real_dialogs(monkeypatch):
     monkeypatch.setattr(kdenlive_backend, "dismiss_dialogs", lambda: [])
 
 
+# -- the melt log (E29 c) ------------------------------------------------------------------------
+
+def _melt_log(config):
+    """With ``--basetemp``, every preview melt run of this test run goes to ``<basetemp>.melt-log.jsonl``
+    (``melt_paths.log_run``): a result that is wrong only now and then can be traced to its command,
+    stderr, time and MLT file. Emptied at the start of a run; xdist workers append to the same file."""
+    import os
+    base = config.getoption("basetemp", None)
+    if not base or os.environ.get("MCP_KDENLIVE_MELT_LOG"):
+        return
+    log = Path(str(base).rstrip("/\\") + ".melt-log.jsonl")
+    if not hasattr(config, "workerinput"):  # the controller (or a run without xdist)
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text("", encoding="utf-8")
+    os.environ["MCP_KDENLIVE_MELT_LOG"] = str(log)
+
+
+# -- temp folders of one run (E33) -------------------------------------------------------------
+
+# Modules that write their media to a folder named by an environment variable. Its old default was
+# one fixed folder for every run, so two suites at once (two worktrees, or a loop beside a full run)
+# removed and overwrote each other's frames: the shader tests failed only beside another run.
+RUN_FOLDERS = {"SHADER_TMP": "shaders", "EDIT_SPEC_TMP": "edit-spec", "AUDIO_TMP": "audio",
+               "CHECKS_TMP": "checks", "MCP_KDENLIVE_SOURCE_CACHE": "source-cache"}
+
+
+def _run_folders(config):
+    """Each folder not set by the caller goes into this run's temp folder (each xdist worker its own)."""
+    import os
+    if not hasattr(config, "workerinput") and config.getoption("numprocesses", None):
+        return  # the xdist controller: each worker sets its own (they would inherit the controller's)
+    base = config._tmp_path_factory.getbasetemp()
+    for name, folder in RUN_FOLDERS.items():
+        if not os.environ.get(name):
+            os.environ[name] = str(base / "media" / folder)
+
+
 # -- the hold (tests/hold.py) ------------------------------------------------------------------
 
+@pytest.hookimpl(trylast=True)  # after the tmp_path plugin has set up the run's temp folder
 def pytest_configure(config):
+    _melt_log(config)
+    _run_folders(config)
     path = _hold.hold_file()
     config._hold_gate = _hold.Gate(path) if path is not None else None
 

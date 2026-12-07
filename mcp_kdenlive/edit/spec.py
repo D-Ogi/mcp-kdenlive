@@ -242,7 +242,7 @@ def normalize(spec: dict, fps: float, context: dict | None = None,
 
     spec = drop_partners(spec)
     if has_components(spec):
-        spec, problems = expand(spec, library, fps=fps, context=context)
+        spec, problems = expand(spec, library, fps=fps, context=context, frame_size=frame_size)
         if problems:
             raise SpecError(problems)
 

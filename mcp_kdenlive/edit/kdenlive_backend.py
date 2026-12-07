@@ -824,27 +824,73 @@ class KdenliveBackend:
     def _can_wipe(self) -> bool:
         return all(callable(getattr(self.client, m, None)) for m in ("add_mix_of_type", "set_mix_param"))
 
+    @staticmethod
+    def _uncut(clips: list[dict], b: dict, d: int) -> None:
+        """Give back the cut of a ``d``-frame mix whose later clip is ``b``: Kdenlive reports ``b``
+        starting ``before`` frames earlier and the clip before it ending ``after`` frames later."""
+        before, after = split(d)
+        cut_end = b["start"] + d  # where the earlier clip now ends
+        a = next((c for c in clips if c["track"] == b["track"] and c is not b
+                  and c["start"] + c["duration"] == cut_end), None)
+        b["start"] += before
+        b["in"] += round(before * b["speed"])
+        b["duration"] -= before
+        if a:
+            a["duration"] -= after
+
     def _read_mixes(self, clips: list[dict]) -> None:
         by_id = {c["id"]: c for c in clips}
         for b in [c for c in clips if c["managed"] and not c.get("partner_of")]:
             kid = self._kid.get(b["id"])
+            if kid is None:
+                continue
             mix = (self._notes.get(kid) or {}).get("mix")
             d = self._items.get(kid, {}).get("mix", 0)
-            if kid is None or not mix or d <= 0:
-                continue
-            before, after = split(d)
-            cut_end = b["start"] + d  # where the earlier clip now ends
-            a = next((c for c in clips if c["track"] == b["track"] and c is not b
-                      and c["start"] + c["duration"] == cut_end), None)
-            for part in (b, by_id.get(b["id"] + ".audio")):
-                if part:
-                    part["start"] += before
-                    part["in"] += round(before * b["speed"])
-                    part["duration"] -= before
-            for part in (a, a and by_id.get(a["id"] + ".audio")):
-                if part:
-                    part["duration"] -= after
-            b["mix"] = {"duration": d, "type": mix.get("type", "dissolve"), **mix_options(mix)}
+            if mix and d > 0:
+                self._uncut(clips, b, d)
+                b["mix"] = {"duration": d, "type": mix.get("type", "dissolve"), **mix_options(mix)}
+            # the sound part has its own mix: Kdenlive's add_mix makes both, but a resize or a removal on
+            # the clip changes only the clip's (fork's entry of 2026-12-07 10:55)
+            part, sound = by_id.get(b["id"] + ".audio"), self._sound_of(b["id"])
+            ds = self._items.get(sound, {}).get("mix", 0) if sound is not None else 0
+            if part and ds > 0:
+                self._uncut(clips, part, ds)
+
+    def _sound_of(self, clip_id: str | None) -> Any:
+        """The sound part of ``clip_id`` (the clip grouped with it on an audio track), or None."""
+        if not clip_id:
+            return None
+        if self.partners.get(clip_id) is None and callable(getattr(self.client, "get_group_info", None)):
+            self._barrier()  # the sound part of a clip inserted in this apply
+        parts = self.partners.get(clip_id) or []
+        return parts[0] if parts else None
+
+    def _sound_mix(self, clip_id: str, previous_id: str | None, want: int) -> None:
+        """Bring the mix of ``clip_id``'s sound part to ``want`` frames (0: no mix) and read it back.
+        Kdenlive changes or removes only the mix of the clip it is given."""
+        sb = self._sound_of(clip_id)
+        if sb is None:
+            return
+        have = int(self._items.get(sb, {}).get("mix", 0))
+        if have == want or (have == 0 and want > 0):  # no sound mix to change: add_mix makes it
+            return
+        sa = self._sound_of(previous_id)
+        if want:
+            self._emit("set_mix_duration", sb, int(want), clip=clip_id)
+            self._mix_model(sb, sa, have, int(want))
+            self._emit("get_mix_params", sb, check=False, undoable=False, clip=clip_id,
+                       expect={"key": "duration", "equals": int(want)},
+                       message=lambda v: (f"the mix of the sound part of clip {clip_id!r} did not change: wanted "
+                                          f"{want} frames, the timeline has {_int((v or {}).get('duration'))} (is there "
+                                          "source material beyond the cut?)"))
+            return
+        self._emit("remove_mix", sb, clip=clip_id)
+        self._mix_model(sb, sa, have, 0)
+        pos = self._items.get(sb, {}).get("pos", 0)
+        self._emit("get_timeline_clip_info", sb, check=False, undoable=False, clip=clip_id,
+                   expect={"key": "position", "equals": pos},
+                   message=lambda v: (f"the mix of the sound part of clip {clip_id!r} was not removed: wanted the "
+                                      f"sound part at {pos}, the timeline has it at {_int((v or {}).get('position'))}"))
 
     def _set_wipe_options(self, kid: Any, clip_id: str, options: dict, old: dict) -> None:
         """Kdenlive's luma mix parameters: softness 0 to 1 (the MLT value), invert 0 or 1."""
@@ -875,6 +921,7 @@ class KdenliveBackend:
             raise BackendError(f"mix type {type!r} for clip {clip_id!r}: this Kdenlive client has no "
                                "add_mix_of_type / set_mix_param, so it makes only dissolves; use 'dissolve' or "
                                "update the client")
+        sb, sa = self._sound_of(clip_id), self._sound_of(previous_id)  # before the model moves the clips
         kid_b, kid_a = self._kid_of(clip_id), self._kid_of(previous_id)
         if type == "dissolve":
             self._emit("add_mix", kid_a, kid_b, int(duration), clip=clip_id)
@@ -890,6 +937,14 @@ class KdenliveBackend:
                                           f"mix, the timeline has {_int((v or {}).get('duration'))} (is there source "
                                           "material beyond the cut?)"))
         self._mix_model(kid_b, kid_a, 0, int(duration))
+        if sb is not None and sa is not None and callable(getattr(self.client, "get_mix_params", None)):
+            # Kdenlive mixes the sound parts too (measured for adjacent parts with source to spare): model
+            # what it reports, not what it should have done
+            def sound(v: Any, sb: Any = sb, sa: Any = sa) -> None:
+                d, kb = _int((v or {}).get("duration")), self._val(sb)
+                if d > 0 and not self._items.get(kb, {}).get("mix"):
+                    self._mix_model(kb, self._val(sa), 0, d)
+            self._emit("get_mix_params", sb, check=False, undoable=False, clip=clip_id, on_value=sound)
         note = self._note(clip_id)
         note["mix"] = {"duration": int(duration), "type": type, **(options or {})}
         self._set_note(clip_id, kid_b, note)
@@ -914,7 +969,14 @@ class KdenliveBackend:
         before = self._previous_of(kid) if resized else None
         if resized:
             self._emit("set_mix_duration", kid, int(duration), clip=clip_id)
+            if callable(getattr(self.client, "get_mix_params", None)):  # True alone proves nothing (fork, 10:55)
+                self._emit("get_mix_params", kid, check=False, undoable=False, clip=clip_id,
+                           expect={"key": "duration", "equals": int(duration)},
+                           message=lambda v: (f"set_mix for clip {clip_id!r} did not take effect: wanted a {duration}-"
+                                              f"frame mix, the timeline has {_int((v or {}).get('duration'))} (is "
+                                              "there source material beyond the cut?)"))
             self._mix_model(kid, self._kid.get(before) if before else None, int(old.get("duration", 0)), int(duration))
+            self._sound_mix(clip_id, before, int(duration))
         note["mix"] = {"duration": int(duration), "type": type, **(options or {})}
         self._set_note(clip_id, kid, note)
         if resized:
@@ -928,11 +990,12 @@ class KdenliveBackend:
         note = self._note(clip_id)
         item = self._items.get(kid, {})
         live = item.get("mix", 0) if callable(getattr(self.client, "get_mix_params", None)) else 1
+        before = self._previous_of(kid)
+        self._sound_mix(clip_id, before, 0)  # Kdenlive's remove_mix on the clip leaves the sound mix
         if live <= 0:  # gone with the deleted clip before it
             note.pop("mix", None)
             self._set_note(clip_id, kid, note)
             return
-        before = self._previous_of(kid)
         self._emit("remove_mix", kid, clip=clip_id)
         self._mix_model(kid, self._kid.get(before) if before else None, int(item.get("mix", 0)), 0)
         want = self._items.get(kid, {}).get("pos", 0)
@@ -1543,10 +1606,11 @@ class KdenliveBackend:
                    expect={"key": "position", "not": [item.get("pos", -1)]},
                    message=lambda v: (f"delete_timeline_clip for clip {clip_id!r} did not take effect: clip "
                                       f"{self._val(kid)} is still there"))
-        after = min(((o["pos"], k) for k, o in self._items.items() if item and o["tid"] == item["tid"]
-                     and o["pos"] > item["pos"]), default=None, key=lambda t: t[0])
-        if after and self._items[after[1]].get("mix", 0) > 0:  # the mix goes with its earlier clip
-            self._items[after[1]]["mix"] = 0
+        for gone in [item] + [self._items[g] for g in item.get("group") or [] if g in self._items]:
+            after = min(((o["pos"], k) for k, o in self._items.items() if gone and o["tid"] == gone["tid"]
+                         and o["pos"] > gone["pos"]), default=None, key=lambda t: t[0])
+            if after and self._items[after[1]].get("mix", 0) > 0:  # the mix goes with its earlier clip (and
+                self._items[after[1]]["mix"] = 0                 # the sound mix with its sound part)
         for k in [kid] + list(item.get("group") or []):  # the group goes with it
             self._items.pop(k, None)
         for o in self._items.values():

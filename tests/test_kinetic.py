@@ -14,6 +14,7 @@ from mcp_kdenlive.edit import MemoryBackend, apply_edit, normalize, validate
 from mcp_kdenlive.edit.recipes import (RecipeError, add_entrance, add_exit, blur_swap, colour_flood, dip_cut,
                                        ken_burns, load_recipes, punch_in, whip)
 from mcp_kdenlive.text import check_holds, hold_time, kinetic_text, pieces_title, split_layout, wrap
+from mcp_kdenlive.preview.render import IMAGE_FORMAT  # an explicit image format (E33)
 from mcp_kdenlive.vector.render import _melt
 
 FPS = 25
@@ -403,7 +404,7 @@ def render_ass(tmp_path, ass, frames, length):
                    f'{subtitle_filter(ass)}</producer></mlt>\n', encoding="utf-8")
     melt = _melt(None)
     out = tmp_path / "a_%03d.png"
-    subprocess.run([str(melt), str(mlt.resolve()), "-consumer", f"avformat:{out.resolve()}", "vcodec=png"],
+    subprocess.run([str(melt), str(mlt.resolve()), "-consumer", f"avformat:{out.resolve()}", "vcodec=png", IMAGE_FORMAT],
                    env=dict(os.environ, PATH=str(melt.parent) + os.pathsep + os.environ["PATH"]),
                    capture_output=True, timeout=120, check=True)
     return {f: np.asarray(Image.open(tmp_path / f"a_{f + 1:03d}.png").convert("L")).astype(float) for f in frames}

@@ -212,8 +212,9 @@ def _skipped_note(skipped: list[int], total: int) -> str:
 # -- sheets --------------------------------------------------------------------------------
 
 def contact_sheet(path: str | Path, frames: list[int] | None = None, count: int = 12, columns: int = 4,
-                  width: int = 1920, out_dir: str | Path | None = None) -> Sheet:
-    """Evenly spaced frames (first to last), or the given frame numbers, labelled ``frame  timecode``."""
+                  width: int = 1920, out_dir: str | Path | None = None, labels: list[str] | None = None) -> Sheet:
+    """Evenly spaced frames (first to last), or the given frame numbers, labelled ``frame  timecode``
+    (or by ``labels``, one per given frame)."""
     info = _info(path)
     total = info["frames"]
     if frames is None:
@@ -227,7 +228,8 @@ def contact_sheet(path: str | Path, frames: list[int] | None = None, count: int 
     rows_n = -(-len(keep) // columns)
     tile = _tile_size((info["width"], info["height"]), columns, rows_n, width, _label_h)
     images = _grab(path, keep, tile)
-    items = [(images.get(f), f"{f}  {timecode(f, info['fps'])}", f, "a") for f in keep]
+    named = dict(zip(frames, labels)) if labels is not None else {}
+    items = [(images.get(f), named.get(f) or f"{f}  {timecode(f, info['fps'])}", f, "a") for f in keep]
     rows = [items[i:i + columns] for i in range(0, len(items), columns)]
     out = _out(path, out_dir, "contact")
     cells = _compose(rows, tile, out)

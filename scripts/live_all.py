@@ -1,4 +1,4 @@
-"""Live gate (board rule 8): run every live script against the running Kdenlive and print one table.
+"""Live gate: run every live script against the running Kdenlive and print one table.
 
     python scripts/live_all.py [--work F:/kdenlive-work/tmp/live_all] [--out F:/kdenlive-work/logs/live_all.txt]
                                [--only live_smoke,live_batch] [--skip live_compare_render] [--discard]
@@ -305,6 +305,7 @@ def scripts(work: Path, media: dict[str, str]) -> list[Script]:
         Script("live_compare_render", ["--work", (work / "live_compare_render").as_posix()], slow=3.0),
         Script("live_timing", ["--work", (work / "live_timing").as_posix(), "--transport", "auto"]),
         Script("live_ui_parity", [media["video"], media["audio"]]),
+        Script("live_keys", ["--work", (work / "live_keys").as_posix()]),
         Script("live_coverage", ["--work", (work / "live_coverage").as_posix()], slow=3.0),
     ]
 

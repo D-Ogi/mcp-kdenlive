@@ -38,10 +38,10 @@ written
 ### `contact_sheet`
 
 ```text
-contact_sheet(path: str | Path, frames: list[int] | None = None, count: int = 12, columns: int = 4, width: int = 1920, out_dir: str | Path | None = None) -> Sheet
+contact_sheet(path: str | Path, frames: list[int] | None = None, count: int = 12, columns: int = 4, width: int = 1920, out_dir: str | Path | None = None, labels: list[str] | None = None) -> Sheet
 ```
 
-Evenly spaced frames (first to last), or the given frame numbers, labelled `frame  timecode`.
+Evenly spaced frames (first to last), or the given frame numbers, labelled `frame  timecode` (or by `labels`, one per given frame).
 
 ```python runnable needs=ffmpeg
 from mcp_kdenlive.checks import contact_sheet

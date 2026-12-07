@@ -8,11 +8,16 @@ Rules implemented here:
 - Variable types: ``string`` (``maxLength``), ``number`` (``min``, ``max``, ``step``),
   ``color`` (``"#RRGGBB"`` or ``"#RRGGBBAA"``), ``boolean``, ``enum`` (``options``),
   ``time`` (a time value; ``min``, ``max``), ``path`` and ``list`` (``item``: a variable
-  type without ``id``; ``minItems``, ``maxItems``). A variable without ``default`` is required.
+  type without ``id``; ``minItems``, ``maxItems``). A variable without ``default`` is required;
+  one with ``"default": null`` is optional (its value is null when the mount does not give it).
 - Built-in variables: ``duration`` (the mount's duration, when the component declares
-  one or the mount gives one), and ``item`` and ``index`` inside an ``each`` clip.
+  one or the mount gives one), ``item`` and ``index`` inside an ``each`` clip, and
+  ``frame_width`` and ``frame_height`` (the spec's ``frame_size``, else 1920 x 1080).
 - References: ``{"var": "name"}`` in place of any JSON value; ``{"var": "name", "map":
-  {...}}`` picks the entry for the value (enum options, ``"true"``/``"false"``);
+  {...}}`` picks the entry for the value (enum options, ``"true"``/``"false"``, ``"null"``
+  for an optional variable not given; ``"*"`` for any value without its own entry);
+  ``{"var": "name", "times": k, "plus": c}`` is a number variable times ``k`` plus ``c``
+  (``{"var": "frame_width", "times": 0.5}`` is the middle of the frame);
   ``${name}`` inside a string. A string that is only ``${name}`` takes the value as it is.
 - Time arithmetic is limited to sums of time values (``"0.5s+${hold}-2f"``), the same
   offsets positions allow. A sum is added in exact seconds and rounded to frames once
@@ -47,11 +52,12 @@ from pathlib import Path
 from typing import Any
 
 from .positions import _BEAT_RE, _split_named, beat_frame
-from .spec import Problem, TimeFormatError, exact_fps, parse_seconds, parse_time, round_half_up
+from .spec import DEFAULT_FRAME_SIZE, Problem, TimeFormatError, exact_fps, parse_seconds, parse_time, round_half_up
 
 BUILTIN_LIBRARY = Path(__file__).resolve().parent / "library"
 VAR_TYPES = ("string", "number", "color", "boolean", "enum", "time", "path", "list")
-BUILTIN_VARS = ("duration", "item", "index")
+BUILTIN_VARS = ("duration", "item", "index", "frame_width", "frame_height")
+FRAME_VARS = {"frame_width", "frame_height"}
 COMPONENT_FIELDS = ("id", "description", "variables", "duration", "tracks", "clips", "markers", "assertions")
 MOUNT_FIELDS = ("component", "id", "start", "tracks", "values", "duration")
 VAR_FIELDS = {"id", "type", "default", "label", "description", "maxLength", "min", "max", "step", "options",
@@ -138,9 +144,12 @@ def time_value(value: Any, fps: float) -> Any:
     return round_half_up(total * exact_fps(fps))
 
 
+REF_KEYS = {"var", "map", "times", "plus"}
+
+
 def _refs(obj: Any, out: set[str]) -> set[str]:
     if isinstance(obj, dict):
-        if isinstance(obj.get("var"), str) and set(obj) <= {"var", "map"}:
+        if isinstance(obj.get("var"), str) and set(obj) <= REF_KEYS:
             out.add(obj["var"])
             for v in (obj.get("map") or {}).values():
                 _refs(v, out)
@@ -161,20 +170,37 @@ class _SubstError(Exception):
         self.name, self.message, self.fix = name, message, fix
 
 
+def _arithmetic(name: str, value: Any, times: Any, plus: Any) -> int | float:
+    """``value * times + plus`` for ``{"var", "times", "plus"}``, rounded to 3 decimals."""
+    def number(n: Any) -> bool:
+        return isinstance(n, (int, float)) and not isinstance(n, bool)
+    if not number(value):
+        raise _SubstError(name, f"'{name}' is {value!r}, not a number, so it cannot take times or plus",
+                          "Use times and plus only with a number variable, such as frame_width.")
+    if not (number(times) and number(plus)):
+        raise _SubstError(name, f"times {times!r} or plus {plus!r} of '{name}' is not a number",
+                          "Set times and plus to numbers, such as {'var': 'frame_width', 'times': 0.5}.")
+    result = round(value * times + plus, 3)
+    return int(result) if result == int(result) else result
+
+
 def substitute(obj: Any, env: dict[str, Any]) -> Any:
     """Replace ``{"var"}`` references and ``${name}`` in strings with values from ``env``."""
     if isinstance(obj, dict):
-        if isinstance(obj.get("var"), str) and set(obj) <= {"var", "map"}:
+        if isinstance(obj.get("var"), str) and set(obj) <= REF_KEYS:
             name = obj["var"]
             if name not in env:
                 raise _SubstError(name, f"variable '{name}' has no value", f"Declare '{name}' in variables.")
             value = env[name]
             if "map" in obj:
-                key = ("true" if value else "false") if isinstance(value, bool) else str(value)
-                if key not in obj["map"]:
+                key = ("true" if value else "false") if isinstance(value, bool) else \
+                    "null" if value is None else str(value)
+                if key not in obj["map"] and "*" not in obj["map"]:
                     raise _SubstError(name, f"map for '{name}' has no entry '{key}'",
-                                      f"Add '{key}' to the map of '{name}'.")
-                return substitute(copy.deepcopy(obj["map"][key]), env)
+                                      f"Add '{key}' (or '*', any other value) to the map of '{name}'.")
+                return substitute(copy.deepcopy(obj["map"].get(key, obj["map"].get("*"))), env)
+            if "times" in obj or "plus" in obj:
+                return _arithmetic(name, value, obj.get("times", 1), obj.get("plus", 0))
             return copy.deepcopy(value)
         return {k: substitute(v, env) for k, v in obj.items()}
     if isinstance(obj, list):
@@ -317,7 +343,7 @@ def check_component(component: Any, fps: float = 25, context: dict | None = None
                                     f"Set {where}.item to {{'type': 'path'}} or another type that is not list."))
             continue
         declared[vid] = var
-        if "default" in var:
+        if "default" in var and var["default"] is not None:  # a default of null: the variable is optional
             reason = check_value(var, var["default"], fps)
             if reason:
                 problems.append(Problem("bad_default", f"{where}.default", f"default {var['default']!r} {reason}",
@@ -325,7 +351,7 @@ def check_component(component: Any, fps: float = 25, context: dict | None = None
     used = _refs({k: v for k, v in component.items() if k != "variables"}, set())
     allowed = set(declared) | {"duration"} if ("duration" in component) else set(declared)
     each_names = {"item", "index"} if any("each" in c for c in _clip_templates(component)) else set()
-    for name in sorted(used - allowed - each_names - {"duration"}):
+    for name in sorted(used - allowed - each_names - {"duration"} - FRAME_VARS):
         problems.append(Problem("undeclared_variable", at, f"'{name}' is used but not declared",
                                 f"Add {{'id': '{name}', 'type': ...}} to {at}.variables, or remove the reference."))
     if "duration" in used and "duration" not in component:
@@ -418,6 +444,7 @@ class _Ctx:
     mounts: list[dict] = field(default_factory=list)
     checked: set[str] = field(default_factory=set)
     check: bool = True
+    frame_size: tuple[int, int] = DEFAULT_FRAME_SIZE
 
 
 def _fmt_offset(frames: int) -> str:
@@ -469,8 +496,8 @@ def _local_start(value: Any, mount_gid: str, mount_start: Any, local_map: dict[s
 
 def _fold_times(clip: dict, fps: float) -> dict:
     for key in _TIME_KEYS:
-        if key in clip:
-            clip[key] = time_value(clip[key], fps)
+        if key in clip and not (isinstance(clip[key], str) and clip[key].strip().startswith("shot:")):
+            clip[key] = time_value(clip[key], fps)  # "shot:n" is resolved with the positions
     for track in clip.get("animate") or []:
         if not isinstance(track, dict):
             continue
@@ -550,6 +577,7 @@ def _expand_mount(mount: dict, gid: str, start: Any, roles_to_tracks: dict[str, 
     env = _mount_values(component, mount, where, ctx)
     if env is None:
         return []
+    env["frame_width"], env["frame_height"] = ctx.frame_size
     duration = None
     try:
         if "duration" in mount:
@@ -677,21 +705,37 @@ def _beat_cell(t: dict, env: dict, i: int, mount_start: Any, gid: str, at: str, 
     return f"beat:{n}", length
 
 
+def _frame_size(spec: dict, frame_size: Any = None) -> tuple[int, int]:
+    """The frame size for ``frame_width`` and ``frame_height``, as ``normalize`` takes it: the project's
+    (``frame_size``), then the spec's own, then 1920 x 1080 (a wrong size is validate's problem)."""
+    for size in (frame_size, spec.get("frame_size")):
+        if isinstance(size, (list, tuple)) and len(size) == 2 and all(
+                isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in size):
+            return int(size[0]), int(size[1])
+    return DEFAULT_FRAME_SIZE
+
+
 def expand(spec: dict, library: Any = None, fps: float | None = None, context: dict | None = None,
-           check: bool = True) -> tuple[dict, list[Problem]]:
+           check: bool = True, frame_size: tuple[int, int] | None = None) -> tuple[dict, list[Problem]]:
     """Return ``(spec with mounts expanded to clips, problems)``. The input is not changed.
 
     ``fps`` defaults to ``spec["fps"]``, then 25. ``context`` (bpm, beat_offset) is needed
-    only for ``each`` clips with ``beats``.
+    only for ``each`` clips with ``beats``. ``frame_size`` (the project's) gives ``frame_width``
+    and ``frame_height``; it defaults to the spec's own, then to 1920 x 1080.
     """
     if not isinstance(spec, dict):
         return spec, []
-    ctx = _Ctx(fps or spec.get("fps") or 25, context or {}, load_library(library, spec), check=check)
+    ctx = _Ctx(fps or spec.get("fps") or 25, context or {}, load_library(library, spec), check=check,
+               frame_size=_frame_size(spec, frame_size))
     out = {k: copy.deepcopy(v) for k, v in spec.items() if k != "components"}
+    inline = spec.get("components")
+    if "components" in spec and not isinstance(inline, list):
+        return out, [Problem("bad_type", "spec.components", "components must be a list",
+                             "Set spec.components to a list.")]
     clips = spec.get("clips")
     if not isinstance(clips, list):
         return out, []
-    inline_ids = {c.get("id") for c in spec.get("components") or [] if isinstance(c, dict)}
+    inline_ids = {c.get("id") for c in inline or [] if isinstance(c, dict)}
     ids = {c.get("id") for c in clips if isinstance(c, dict) and not is_mount(c)}
     ids |= {m.get("id") for c in clips if isinstance(c, dict) and "group" in c for m in c["group"] if isinstance(m, dict)}
     new_clips: list = []
@@ -905,6 +949,7 @@ def mount_assertions(spec: dict, resolved: dict, library: Any = None, fps: float
         component = lib[entry["component"]]
         env = {v["id"]: v.get("default") for v in _variables(component)}
         env.update(entry.get("values") or {})
+        env["frame_width"], env["frame_height"] = _frame_size(spec)
         if "duration" in entry or "duration" in component:
             env["duration"] = entry.get("duration", component.get("duration"))
         try:

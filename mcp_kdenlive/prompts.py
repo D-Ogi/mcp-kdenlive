@@ -1,4 +1,4 @@
-"""MCP Prompts — user-facing slash commands bundled with the server.
+"""MCP Prompts - user-facing slash commands bundled with the server.
 
 These appear as /mcp__kdenlive__<name> in an MCP client.
 Note: as of Jan 2026, the model cannot see or invoke Prompts autonomously

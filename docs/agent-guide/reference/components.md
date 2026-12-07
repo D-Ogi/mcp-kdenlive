@@ -36,7 +36,9 @@ There is no expression language: a value is a whole variable, `${name}` inside a
 | Write | Gives |
 |---|---|
 | `{"var": "side"}` | The value as it is, in place of any JSON value. |
-| `{"var": "side", "map": {"left": -600, "right": 600}}` | The map entry for the value (`"true"`/`"false"` for booleans). |
+| `{"var": "side", "map": {"left": -600, "right": 600}}` | The map entry for the value (`"true"`/`"false"` for booleans, `"null"` for an optional variable the mount does not give); `"*"` is the entry for any value without its own. |
+| `{"var": "frame_width", "times": 0.0625, "plus": 10}` | A number variable times `times` plus `plus` (both optional), rounded to 3 decimals. `frame_width` and `frame_height` are built in: the spec's `frame_size`, else 1920 x 1080. |
+| `"default": null` in a variable | The variable is optional: its value is null when the mount does not give it. |
 | `"${name}"` | The value as it is (same as `{"var"}`). |
 | `"Hello ${name}"` | The value as text inside the string. |
 | `"0.5s+${hold}-2f"` | In `duration`, `in`, a local `start` and `animate` times: exact seconds summed, then rounded to frames once. |
@@ -71,12 +73,34 @@ or a list of component dicts), then the built-in folder `mcp_kdenlive/edit/libra
 `title_card` (entrance, hold, exit), `lower_third` (bar and text, staggered) and
 `beat_montage` (shots cut on consecutive beats).
 
+### The bar of `lower_third`
+
+As it comes, the bar needs no file: it is a colour clip (`color:` and `bar_color`, default
+`#1d3557`) with a rect `mask` that leaves a box in the lower left, sized for the spec's frame size:
+x 6.25 % and width 52 % of the frame width, y 76.85 % and height 12 % of the frame height (120, 830,
+998, 130 at 1920x1080). The mask's `x` slides in from `side` (by 31.25 % of the frame width), so the
+bar slides although the colour clip itself stays; in Kdenlive it is the clip's Rect mask effect, editable
+in the effect panel. The motion checks, `key_frames` and `landing_frames` read the clip's transform
+only: for them this bar does not move (no fastest move; its landing is the start of the fade-out).
+The size comes from the project's frame size, else the spec's `frame_size`, else 1920 x 1080.
+
+`bar_source` gives a picture in its place (then there is no mask, and the clip itself slides 600 px). A
+picture clip is scaled to fit the frame and centred, like every picture in a spec. So `bar_source` must
+be a picture of the frame size (1920x1080 for a 1080p spec), transparent except the bar, with the bar
+drawn where it must show: for example lower left, x 120 to 1120 and y 830 to 960. A bar picture of the
+bar's own size (1000x130) is stretched to the full width in the middle of the frame.
+
+`text_source` is a title made with `title_clip(..., box=(x, y, w, h))` with the box inside the bar, for
+example `box=(160, 850, 920, 90)` at 1920x1080. The bar and the text slide in from `side` by different
+amounts (the bar 480 or 600 px, the text 40 px), so they line up only when both have settled, 0.45 s
+after the mount starts.
+
 ## Functions and types in `mcp_kdenlive.edit`
 
 ### `expand`
 
 ```text
-expand(spec: dict, library: Any = None, fps: float | None = None, context: dict | None = None, check: bool = True) -> tuple[dict, list[Problem]]
+expand(spec: dict, library: Any = None, fps: float | None = None, context: dict | None = None, check: bool = True, frame_size: tuple[int, int] | None = None) -> tuple[dict, list[Problem]]
 ```
 
 Return `(spec with mounts expanded to clips, problems)`. The input is not changed.
@@ -136,7 +160,7 @@ print(problems[0].message)
 ```
 
 ```text output
-Applied 14 operation(s) as one undo step 'apply_edit': 3 add_track, 5 insert_clip, 2 set_animation, 4 set_note.
+Applied 15 operation(s) as one undo step 'apply_edit': 3 add_track, 5 insert_clip, 2 set_animation, 1 add_effect, 4 set_note.
 ['beat_montage', 'end', 'lower_third'] []
 mount 'lt' stays expanded: clip 'lt.text' has start 40, component 'lower_third' gives 29
 ```
@@ -183,7 +207,7 @@ for c in list_components():
 
 ```text output
 beat_montage ['main'] None [('sources', 'list', None), ('beats_per_shot', 'number', 4)]
-lower_third ['bar', 'text'] 4s [('text_source', 'path', None), ('bar_source', 'path', 'lower_third_bar.png'), ('side', 'enum', 'left')]
+lower_third ['bar', 'text'] 4s [('text_source', 'path', None), ('bar_color', 'color', '#1d3557'), ('bar_source', 'path', None), ('side', 'enum', 'left')]
 title_card ['title'] 0.5s+${hold}+0.5s [('source', 'path', None), ('hold', 'time', '2s'), ('entrance', 'enum', 'rise')]
 ```
 
@@ -203,6 +227,7 @@ Text in braces is filled in at run time.
 | `bad_position` | components.py | Set {where} to a time or a local anchor. |
 | `bad_time` | components.py | Fix the time values of {at}. |
 | `bad_time` | components.py | Set {where}.duration to a time. |
+| `bad_type` | components.py | Set spec.components to a list. |
 | `bad_value` | components.py | Set {at}.beats to 1 or more. |
 | `bad_value` | components.py | Set {where}.values to {variable id: value}. |
 | `bad_value` | components.py | Set {where}.values.{name} to a value within {_limits_text(var)}. |

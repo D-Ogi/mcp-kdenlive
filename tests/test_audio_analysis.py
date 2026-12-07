@@ -1,7 +1,7 @@
 """Tests for mcp_kdenlive.audio_analysis on generated signals (wave module, no real music).
 
 Needs ffmpeg and ffprobe on PATH; skipped without them. Test files go to AUDIO_TMP
-(default F:/kdenlive-work/tmp/audio).
+(default: a folder in the test run's own temp folder, so two runs at once never share it).
 """
 
 import math

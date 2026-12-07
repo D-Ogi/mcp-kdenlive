@@ -339,7 +339,8 @@ grey = convert_shadertoy("void mainImage(out vec4 fragColor, in vec2 fragCoord) 
 grey.write("shaders")
 env = dict(os.environ, PATH=str(melt.parent) + os.pathsep + os.environ["PATH"])
 subprocess.run([str(melt), "-profile", "p320.txt", "color:0xffffffff", "out=0", *melt_args(grey),
-                "-consumer", "avformat:grey%03d.png", "vcodec=png", "pix_fmt=rgba"],
+                "-consumer", "avformat:grey%03d.png", "vcodec=png", "pix_fmt=rgba",
+                "mlt_image_format=rgba"],
                env=env, capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
 print(Image.open("grey001.png").convert("RGBA").getpixel((160, 90)))
 ```

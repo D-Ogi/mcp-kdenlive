@@ -36,7 +36,8 @@ def codes(problems):
     return [p.code for p in problems]
 
 
-def test_the_length_is_read_once_per_file(four_seconds, monkeypatch):
+def test_the_length_is_read_once_per_file(four_seconds, monkeypatch, tmp_path):
+    monkeypatch.setenv("MCP_KDENLIVE_SOURCE_CACHE", str(tmp_path / "cache"))  # no entry from an earlier test
     sources._CACHE.clear()
     calls = []
     real = subprocess.run
@@ -68,8 +69,10 @@ def test_in_and_duration_past_the_end(four_seconds):
     found = validate(spec, FPS)
     assert codes(found) == ["in_past_source"] and "at most 60 frames" in found[0].fix
     assert validate({"tracks": TRACKS, "clips": [clip(four_seconds, **{"in": 40}, duration=60)]}, FPS) == []
+    assert found[0].fix.endswith(", or lower its in.")
     fast = {"tracks": TRACKS, "clips": [clip(four_seconds, speed=2, duration=60)]}
-    assert codes(validate(fast, FPS)) == ["in_past_source"]
+    [p] = validate(fast, FPS)
+    assert p.code == "in_past_source" and p.fix.endswith("at most 50 frames.")  # in 0: nothing to lower (E29 b)
 
 
 def test_a_mix_needs_tail_frames_the_file_does_not_have(four_seconds):

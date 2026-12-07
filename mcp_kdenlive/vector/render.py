@@ -110,6 +110,8 @@ def render_check(path: str | Path, frames: list[int], melt: str | Path | None = 
             code, raw = proc.returncode, proc.stdout + proc.stderr
         except subprocess.TimeoutExpired as exc:
             code, raw = None, (exc.stdout or b"") + (exc.stderr or b"")
+        from ..melt_paths import log_run
+        log_run(cmd, code, raw, time.perf_counter() - t0)
         if code != 0 or not out.exists():
             log = raw.decode("utf-8", "replace").strip()[-300:] or "(no output)"
             how = f"timed out, limit {timeout:g} s" if code is None else f"exit code {code}"

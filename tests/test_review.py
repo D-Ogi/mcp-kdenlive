@@ -53,6 +53,83 @@ def test_a_static_spec_has_no_fastest_move():
     assert not any("fastest move" in r for why in key_frames(s, FPS).values() for r in why)
 
 
+def _one(animate: list, duration: int = 50) -> dict:
+    return {"tracks": [{"id": "V1", "kind": "video"}],
+            "clips": [{"id": "logo", "source": "color:#ffcc00", "track": "V1", "start": 10, "duration": duration,
+                       "animate": animate}]}
+
+
+def test_a_fast_turn_and_the_middle_of_a_fast_fade_are_key_frames():
+    """E32 c: a turn or a fade without a change of place gave no key frame."""
+    turn = key_frames(_one([{"property": "rotation", "from": 0, "to": 90, "duration": 20, "ease": "power2.inOut"}]),
+                      FPS)
+    assert [f for f, why in turn.items() if "fastest turn logo" in why] in ([19], [20], [21])
+    fade = key_frames(_one([{"property": "opacity", "keyframes": [{"at": 0, "value": 0}, {"at": 20, "value": 1}]}]),
+                      FPS)
+    assert [f for f, why in fade.items() if "fade logo" in why] == [20]  # frames 10 to 30, linear: the middle
+
+
+def test_a_slow_turn_or_fade_is_not_a_key_frame():
+    """E32 c: 'fast' is at least 45 degrees or a whole fade a second; slower is not a moment to look at."""
+    # the default ease starts at twice the mean rate: 37.5 degrees a second, 0.625 opacity a second
+    slow = _one([{"property": "rotation", "from": 0, "to": 30, "duration": 40},
+                 {"property": "opacity", "keyframes": [{"at": 0, "value": 0}, {"at": 80, "value": 1}]}], 100)
+    assert not any(r.startswith(("fastest turn", "fade")) for why in key_frames(slow, FPS).values() for r in why)
+
+
+def test_a_landing_names_its_clip():
+    """E32 d: the reason was 'lands' alone."""
+    s = _one([{"property": "x", "from": -600, "to": 0, "duration": 13}])
+    assert "lands logo" in key_frames(s, FPS)[10 + 13]
+
+
+WRONG_ARGUMENTS = [("variants.tall", dict(variants={"tall": "abc"})), ("variants.tall", dict(variants={"tall": (0, 0)})),
+                   ("variants.tall", dict(variants={"tall": (1080,)})), ("variants.tall", dict(variants={"tall": None})),
+                   ("variants.tall", dict(variants={"tall": 5})), ("variants.tall", dict(variants={"tall": (-1080, 1920)})),
+                   ("variants", dict(variants=[(1080, 1920)])), ("max_frames", dict(max_frames=0)),
+                   ("max_frames", dict(max_frames="16")), ("scale", dict(scale=0)), ("scale", dict(scale="big")),
+                   ("beats", dict(beats="x")), ("subtitles", dict(subtitles=5)), ("spec", dict(spec=None)),
+                   ("spec", dict(spec=[]))]
+
+
+@pytest.mark.parametrize("where, kw", WRONG_ARGUMENTS)
+def test_a_wrong_argument_is_an_error_with_a_fix_line_and_nothing_runs(tmp_path, where, kw):
+    """E32 b: review raised on these."""
+    kw = dict(kw)
+    r = review(kw.pop("spec", spec()), FPS, tmp_path / "out", phone=False, **kw)
+    [p] = r.errors
+    assert p.where == where and p.code == "bad_type" and p.fix and not r.ready
+    assert r.versions["main"].skipped and not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("spec_json, variants_json, where", [("[]", "", "spec"), ("null", "", "spec"),
+                                                             (None, "[[1080, 1920]]", "variants"),
+                                                             (None, '{"main": [1080, 1920]}', "variants.main")])
+def test_the_mcp_tool_answers_a_wrong_argument_with_its_problem(tmp_path, spec_json, variants_json, where):
+    """E32 b: through MCP the arguments arrive as JSON text."""
+    from mcp_kdenlive.tools.edit_spec import run_review
+    text = run_review(spec_json or json.dumps(spec()), FPS, variants_json=variants_json, out_dir=str(tmp_path))
+    assert f"] {where}: " in text and "Fix: " in text
+    assert text.splitlines()[-1].endswith(": not reviewed")
+
+
+def test_beats_from_the_beat_grid_and_numpy_frames_are_taken(tmp_path):
+    import numpy as np
+
+    from mcp_kdenlive.audio_analysis.rhythm import beat_grid
+    for beats in (beat_grid(120, 0, 3.2, FPS), list(np.array([0, 12, 25]))):
+        r = review(spec(), FPS, tmp_path / "b", beats=beats, max_frames=np.int64(4), phone=False)
+        assert not [p for p in r.errors if p.where in ("beats", "max_frames")]
+
+
+def test_a_variant_named_main_is_refused(tmp_path):
+    """E32 a: it replaced the spec itself, and the review then showed only the variant."""
+    r = review(spec(), FPS, tmp_path, variants={"main": (1080, 1920)}, phone=False)
+    [p] = r.errors
+    assert p.code == "reserved_name" and p.where == "variants.main" and "Rename" in p.fix
+    assert r.versions["main"].spec["frame_size"] == [1920, 1080]
+
+
 def test_a_variant_s_problem_is_named_by_the_variant_and_every_problem_has_a_fix(tmp_path):
     r = review(spec(), FPS, tmp_path, variants={"tall": (1080, 1920)}, phone=False)
     tall = [p for p in r.warnings if p.where.startswith("tall: ")]

@@ -37,6 +37,46 @@ def is_ascii(path: str | Path) -> bool:
     return str(path).isascii()
 
 
+def log_run(cmd: list[str], returncode: int | None, stderr: str | bytes | None, seconds: float) -> None:
+    """With ``MCP_KDENLIVE_MELT_LOG`` set to a file, append one JSON line per melt run: the local time,
+    the command, the exit code (None after a timeout), the seconds and the end of stderr. For a
+    result that is wrong only now and then: the run that drew it can be found afterwards."""
+    import json
+    import time
+    path = os.environ.get("MCP_KDENLIVE_MELT_LOG")
+    if not path:
+        return
+    if isinstance(stderr, bytes):
+        stderr = stderr.decode("utf-8", "replace")
+    entry = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "cmd": [str(c) for c in cmd], "exit": returncode,
+             "seconds": round(seconds, 2), "stderr": (stderr or "")[-2000:]}
+    mlt = next((str(c) for c in cmd if str(c).lower().endswith(".mlt")), None)
+    if mlt and os.path.isfile(mlt):  # the run folder is removed afterwards: keep what melt read
+        with open(mlt, encoding="utf-8", errors="replace") as f:
+            entry["mlt"] = f.read(50000)
+    line = json.dumps(entry) + "\n"
+    try:
+        with open(path + ".lock", "a+b") as lock:  # parallel test workers append to one file
+            _lock(lock, True)
+            try:
+                with open(path, "a", encoding="utf-8") as f:
+                    f.write(line)
+            finally:
+                _lock(lock, False)
+    except OSError:
+        pass  # the log must never break a render
+
+
+def _lock(f, on: bool) -> None:
+    if os.name == "nt":
+        import msvcrt
+        f.seek(0)
+        msvcrt.locking(f.fileno(), msvcrt.LK_LOCK if on else msvcrt.LK_UNLCK, 1)  # LK_LOCK retries for 10 s
+    else:
+        import fcntl
+        fcntl.flock(f.fileno(), fcntl.LOCK_EX if on else fcntl.LOCK_UN)
+
+
 def work_dir(out_dir: str | Path | None = None) -> Path:
     """The toolset's own folder for files melt reads or writes (see the module docstring)."""
     if out_dir is not None and is_ascii(Path(out_dir).resolve()):

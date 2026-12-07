@@ -497,6 +497,13 @@ def resolve_positions(spec: dict, fps: float, context: dict | None = None) -> tu
             value = resolver._visit(("anon", id(fc)), fc.where, lambda fc=fc: resolver._eval_clip(fc))
         if value is not None:
             clip["start"] = value
+        if isinstance(clip.get("in"), str) and clip["in"].strip().startswith("shot:"):
+            from ..sources import shot_start  # the first frame of a shot of the source (sources.index)
+            frame, problem = shot_start(clip.get("source"), clip["in"], fps, fc.where)
+            if problem is not None:
+                resolver._add(problem.code, problem.where, problem.message, problem.fix)
+            else:
+                clip["in"] = frame
         if clip.get("end") is not None and clip.get("duration") is None and isinstance(cid, str) \
                 and resolver.clips.get(cid) is fc:
             end = resolver.clip_end(cid)

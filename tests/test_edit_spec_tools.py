@@ -55,11 +55,26 @@ def tools(tmp_path):
 
 def test_all_tools_are_registered_with_three_sentence_descriptions(tools):
     assert sorted(tools.tools) == ["analyze_audio", "apply_edit", "capabilities", "check_motion", "check_render",
-                                   "contact_sheet", "convert_shader", "describe_timeline", "fit_text", "preflight",
-                                   "preview_edit", "preview_frame", "review_edit", "validate_edit"]
+                                   "contact_sheet", "convert_shader", "describe_timeline", "fit_text", "index_sources",
+                                   "preflight", "preview_edit", "preview_frame", "review_edit", "validate_edit"]
     for fn in tools.tools.values():
         lines = [line.strip() for line in fn.__doc__.strip().splitlines()]
         assert len(lines) == 3 and lines[2].startswith("Example: "), fn.__name__
+
+
+def test_index_sources_lists_shots_and_answers_wrong_input(tools, tmp_path):
+    import subprocess
+
+    from mcp_kdenlive.audio_analysis.decode import tool
+    src = tmp_path / "two.mp4"
+    subprocess.run([tool("ffmpeg"), "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=64x36:r=25:d=1",
+                    "-f", "lavfi", "-i", "color=c=blue:s=64x36:r=25:d=1", "-filter_complex",
+                    "[0:v][1:v]concat=n=2:v=1[v]", "-map", "[v]", "-pix_fmt", "yuv420p", str(src)],
+                   check=True, stdin=subprocess.DEVNULL, timeout=120)
+    text = tools.tools["index_sources"](None, json.dumps([src.as_posix()]))
+    assert "2 shot(s): shot:0 at 0 (00:00:00:00), shot:1 at 25 (00:00:01:00)" in text and "sheet: " in text
+    assert "[bad_json] paths_json" in tools.tools["index_sources"](None, "[nope")
+    assert "[bad_type] paths_json" in tools.tools["index_sources"](None, '{"a": 1}')
 
 
 def test_apply_describe_and_apply_again(tools):

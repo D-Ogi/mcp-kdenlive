@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from ..edit.spec import Problem
-from ..melt_paths import melt_output, run_folder
+from ..melt_paths import log_run, melt_output, run_folder
 from .mlt import Preview, spec_to_mlt
 
 
@@ -31,15 +31,34 @@ def _run(args: list[str], melt: Path, timeout: float) -> None:
     import time
     env = dict(os.environ, PATH=str(melt.parent) + os.pathsep + os.environ.get("PATH", ""))
     t0 = time.perf_counter()
+    cmd = [str(melt), *args]
     try:
-        r = subprocess.run([str(melt), *args], env=env, capture_output=True, text=True, timeout=timeout,
+        r = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=timeout,
                            stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired as exc:
+        log_run(cmd, None, exc.stderr, time.perf_counter() - t0)
         raise RuntimeError(f"melt timed out after {time.perf_counter() - t0:.1f} s (limit {timeout:g} s, "
                            f"stopped, no exit code): {_tail(exc.stderr)}") from None
+    log_run(cmd, r.returncode, r.stderr, time.perf_counter() - t0)
     if r.returncode != 0:
         raise RuntimeError(f"melt failed (exit code {r.returncode}, after {time.perf_counter() - t0:.1f} s): "
                            f"{_tail(r.stderr)}")
+
+
+# The image format the filters run in, given to every melt render. Without it the format of a frame
+# depended on which of two threads came first (MLT on Windows starts the consumer's read-ahead
+# thread before the avformat consumer, mlt_consumer.c ``#ifdef _WIN32`` in mlt_consumer_start; the
+# read-ahead thread reads ``mlt_image_format`` once, and avformat sets it to ``rgb`` for PNG output
+# a moment later). Usually the read-ahead thread came first and rendered in yuv422; on a loaded
+# machine, now and then, avformat did and the frame was rendered in rgb: a fade at half drew luma 24
+# in place of 14 (44 of 720 renders beside a full test run). yuv422 is the format of the usual case.
+IMAGE_FORMAT = "mlt_image_format=yuv422"
+
+
+def _threads(preview: Preview) -> str:
+    """``real_time`` for a whole render: one thread for a spec with a placebo shader, else two."""
+    text = Path(preview.path).read_text(encoding="utf-8", errors="replace")
+    return "real_time=-1" if "placebo.shader" in text else "real_time=-2"
 
 
 def _scaled(size: tuple[int, int], scale: float, step: int = 2) -> tuple[int, int]:
@@ -90,7 +109,7 @@ def _frames(preview: Preview, frames: list[int], folder: Path, scale: float, exe
         # at the profile size: a consumer width/height goes through YUV (red 255 -> 233)
         with melt_output(png) as target:
             _run([mlt, f"in={f}", f"out={f}", "-consumer", f"avformat:{target}", "vcodec=png",
-                  "update=1"], exe, timeout)
+                  "update=1", IMAGE_FORMAT], exe, timeout)
         if (w, h) != tuple(preview.frame_size):
             from PIL import Image
             Image.open(png).resize((w, h), Image.Resampling.LANCZOS).save(png)
@@ -102,7 +121,11 @@ def _frames(preview: Preview, frames: list[int], folder: Path, scale: float, exe
 def render_video(spec: dict, path: str | Path, fps: float, context: dict | None = None,
                  frame_size: tuple[int, int] | None = None, scale: float = 0.5, sources: dict[str, str] | None = None,
                  subtitles: list[str] | None = None, melt: str | Path | None = None, timeout: float = 900) -> Preview:
-    """An H.264 file of the whole spec at ``scale`` of the frame size, every frame rendered."""
+    """An H.264 file of the whole spec at ``scale`` of the frame size, every frame rendered.
+
+    Two render threads (``real_time=-2``), one (``-1``) when the spec has a shader: with two, melt
+    crashed now and then on a spec with a shader (placebo, Vulkan) on a loaded machine, 7 of 160
+    renders, against 0 of 160 with one; without a shader one thread takes twice as long."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with run_folder(path.parent) as run:
@@ -111,7 +134,8 @@ def render_video(spec: dict, path: str | Path, fps: float, context: dict | None 
         with melt_output(path) as target:
             _run([Path(preview.path).as_posix(), "-consumer", f"avformat:{target}", "vcodec=libx264",
                   "preset=veryfast", "crf=23", "acodec=aac", "pix_fmt=yuv420p", f"width={w}", f"height={h}",
-                  "sample_aspect_num=1", "sample_aspect_den=1", "real_time=-2"], _melt_exe(melt), timeout)
+                  "sample_aspect_num=1", "sample_aspect_den=1", _threads(preview), IMAGE_FORMAT],
+                 _melt_exe(melt), timeout)
     return preview
 
 

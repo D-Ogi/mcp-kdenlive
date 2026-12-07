@@ -128,3 +128,81 @@ def test_a_melt_failure_or_timeout_keeps_exit_code_seconds_and_stderr():
         _run(["-c", "import sys, time; sys.stderr.write('frame 1'); sys.stderr.flush(); time.sleep(30)"], py, 1)
     text = str(slow.value)
     assert "timed out after" in text and "limit 1 s" in text and "no exit code" in text, text
+
+
+def test_a_melt_run_is_logged_with_its_command_exit_code_stderr_and_mlt(tmp_path, monkeypatch):
+    """E29 c: a result that is wrong only now and then needs the run that drew it."""
+    import json
+    import sys
+
+    from mcp_kdenlive.preview.render import _run
+    log = tmp_path / "melt-log.jsonl"
+    monkeypatch.setenv("MCP_KDENLIVE_MELT_LOG", str(log))
+    mlt = tmp_path / "preview.mlt"
+    mlt.write_text("<mlt>NOVA</mlt>", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="exit code 3"):
+        _run(["-c", "import sys; sys.stderr.write('NIGHT DRIVE'); sys.exit(3)", mlt.as_posix()],
+             Path(sys.executable), 60)
+    _run(["-c", "pass"], Path(sys.executable), 60)
+    first, second = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert first["exit"] == 3 and first["stderr"] == "NIGHT DRIVE" and first["mlt"] == "<mlt>NOVA</mlt>"
+    assert first["cmd"][0] == sys.executable and len(first["time"]) == 19 and first["seconds"] >= 0
+    assert second["exit"] == 0 and "mlt" not in second
+    monkeypatch.delenv("MCP_KDENLIVE_MELT_LOG")
+    _run(["-c", "pass"], Path(sys.executable), 60)
+    assert len(log.read_text(encoding="utf-8").splitlines()) == 2  # no variable, no log
+
+
+def test_parallel_melt_runs_write_whole_log_lines(tmp_path):
+    """Test workers run melt at once; a long line (the MLT file) was cut by another worker's line."""
+    import json
+    import subprocess
+    import sys
+    log, mlt = tmp_path / "melt-log.jsonl", tmp_path / "big.mlt"
+    mlt.write_text("<mlt>" + "NOVA " * 9000 + "</mlt>", encoding="utf-8")
+    code = ("import sys; from mcp_kdenlive.melt_paths import log_run\n"
+            "for i in range(40): log_run(['melt', sys.argv[1]], 0, 'NIGHT DRIVE ' * 150, 0.1)")
+    env = dict(os.environ, MCP_KDENLIVE_MELT_LOG=str(log), PYTHONPATH=str(Path(__file__).resolve().parents[1]))
+    procs = [subprocess.Popen([sys.executable, "-c", code, str(mlt)], env=env) for _ in range(6)]
+    assert all(p.wait(timeout=120) == 0 for p in procs)
+    lines = log.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 240 and all(json.loads(line)["mlt"].startswith("<mlt>NOVA") for line in lines)
+
+
+@needs_melt
+def test_every_preview_render_names_its_image_format(tmp_path, monkeypatch):
+    """E33: without ``mlt_image_format`` the format a frame was rendered in depended on which of two
+    melt threads came first (on a loaded machine a fade at half drew luma 24 in place of 14)."""
+    import json
+
+    from mcp_kdenlive.preview import render_frames, render_video
+    from mcp_kdenlive.preview.render import IMAGE_FORMAT
+    log = tmp_path / "melt-log.jsonl"
+    monkeypatch.setenv("MCP_KDENLIVE_MELT_LOG", str(log))
+    spec = {"tracks": [{"id": "V1", "kind": "video"}],
+            "clips": [{"id": "c", "source": "color:#808080", "track": "V1", "start": 0, "duration": 5}]}
+    render_frames(spec, [0, 3], tmp_path / "frames", FPS, frame_size=SIZE)
+    render_video(spec, tmp_path / "v.mp4", FPS, frame_size=SIZE)
+    runs = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert len(runs) == 3 and all(IMAGE_FORMAT in r["cmd"] and r["exit"] == 0 for r in runs), runs
+
+
+def test_a_whole_render_with_a_shader_uses_one_render_thread(tmp_path):
+    """E33: real_time=-2 crashed melt now and then on a spec with a placebo shader under load."""
+    from types import SimpleNamespace
+
+    from mcp_kdenlive.preview.render import _threads
+    plain, shader = tmp_path / "plain.mlt", tmp_path / "shader.mlt"
+    plain.write_text('<mlt><filter mlt_service="qtblend"/></mlt>', encoding="utf-8")
+    shader.write_text('<mlt><filter><property name="mlt_service">placebo.shader</property></filter></mlt>',
+                      encoding="utf-8")
+    assert _threads(SimpleNamespace(path=str(plain))) == "real_time=-2"
+    assert _threads(SimpleNamespace(path=str(shader))) == "real_time=-1"
+
+
+def test_the_media_folders_of_the_tests_belong_to_this_run(tmp_path_factory):
+    """E33: a fixed folder shared by every run let two suites at once overwrite each other's frames."""
+    import conftest
+    base = tmp_path_factory.getbasetemp()
+    for name in conftest.RUN_FOLDERS:
+        assert Path(os.environ[name]).is_relative_to(base), (name, os.environ[name], base)

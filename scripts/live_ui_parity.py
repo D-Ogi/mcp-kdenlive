@@ -1,4 +1,4 @@
-"""Live UI parity run (board F4, rule 9): the panel shows what the API set, and a change made in the panel
+"""Live UI parity run: the panel shows what the API set, and a change made in the panel
 reads back through the API, at once and as one undo step.
 
     python scripts/live_ui_parity.py <video> <audio> [--shots F:/kdenlive-work/logs/ui]
@@ -282,7 +282,7 @@ def main() -> int:
                 f"next key source {before}, typed {tc(fps + 12, fps)}", f"{read}, undo +{steps}")
     step("T3", "remap keyframe source time, panel to API", REMAP, t3)
 
-    # ── L: effect panel layout when the stack gets a scrollbar (board F22) ──────────────────────
+    # ── L: effect panel layout when the stack gets a scrollbar ───────────────────────────────
     # The scrollbar makes every effect view narrower; Drop Shadow's keyframe toolbar then changes width
     # while its form is placed, and its rows used to get height 0 and lie on top of each other.
     def l1():

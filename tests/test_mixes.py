@@ -13,6 +13,7 @@ from PIL import Image
 from mcp_kdenlive.edit import MemoryBackend, apply_edit, describe, validate
 from mcp_kdenlive.edit.kdenlive_backend import KdenliveBackend
 from mcp_kdenlive.edit.mixes import LUMA_WIPES, MIX_TYPES, luma_file, split
+from mcp_kdenlive.preview.render import IMAGE_FORMAT  # an explicit image format (E33)
 from mcp_kdenlive.vector.render import _melt
 
 from fake_kdenlive import FakeClient, FakeClientOldMixes
@@ -174,7 +175,7 @@ def test_melt_mix_halfway(tmp_path, wipe):
     mixer = ["-mixer", "luma"] + ([f"resource={luma_file(wipe, LUMAS)}"] if wipe != "dissolve" else [])
     subprocess.run([str(melt), "-profile", str(tmp_path / "p.profile"), str(tmp_path / "red.png"), "out=24",
                     str(tmp_path / "blue.png"), "out=24", "-mix", "10", *mixer, "-consumer",
-                    f"avformat:{tmp_path / 'f_%03d.png'}", "vcodec=png"],
+                    f"avformat:{tmp_path / 'f_%03d.png'}", "vcodec=png", IMAGE_FORMAT],
                    env=dict(os.environ, PATH=str(melt.parent) + os.pathsep + os.environ["PATH"]),
                    capture_output=True, timeout=120, check=True)
     mid = np.asarray(Image.open(tmp_path / "f_021.png").convert("RGB")).astype(int)  # frame 20 of the 10-frame mix
@@ -241,3 +242,68 @@ def test_keys_of_a_sped_up_clip_count_sped_up_frames_everywhere(tmp_path):
     assert describe(backend())["clips"] == describe(memory)["clips"]
     xml = open(spec_to_mlt(spec, FPS, path=tmp_path / "p.mlt").path, encoding="utf-8").read()
     assert '<property name="rect">40=' in xml and "50=" in xml
+
+
+def sound_pair(mix=None, a_duration=50):
+    s = pair(mix, a_duration=a_duration)
+    s["tracks"].append({"id": "A1", "kind": "audio"})
+    return s
+
+
+def with_sound(tmp_path):
+    client, _ = kdenlive(tmp_path)
+    client.audio_sources = {"C:/media/a.mp4", "C:/media/b.mp4"}
+    return client, lambda: KdenliveBackend(client, has_audio=lambda s: s in client.audio_sources)
+
+
+def test_a_mix_of_clips_with_sound_changes_and_goes_with_its_sound_mix(tmp_path, kd_transport):
+    """E30: Kdenlive's add_mix mixes the sound parts too, but set_mix_duration and remove_mix on the
+    clip change only the clip's mix (fork's entry of 2026-12-07 10:55); the plan does the sound part."""
+    client, backend = with_sound(tmp_path)
+    memory = MemoryBackend(fps=FPS, audio_sources=set(client.audio_sources))
+    for mix, frames in (({"duration": 20}, 20), ({"duration": 16}, 16), (None, 0)):
+        spec = sound_pair(mix)
+        result = apply_edit(backend(), spec, FPS)
+        assert result.ok and (kd_transport == "single" or "as one undo step" in result.summary), result.summary
+        apply_edit(memory, spec, FPS)
+        assert describe(backend())["clips"] == describe(memory)["clips"], frames
+        assert sorted(d for _, d in client.mixes.values()) == ([frames, frames] if frames else [])
+        assert [c.get("mix") for c in describe(backend())["clips"]].count(None) == 3 if frames else 4  # one mix
+        assert apply_edit(backend(), spec, FPS, dry_run=True).operations == []
+
+
+class FakeClientTrueResize(FakeClient):
+    """Kdenlive before the fork's F27: set_mix_duration answers True for a size it refused."""
+
+    def set_mix_duration(self, clip_id, new_duration):
+        super().set_mix_duration(clip_id, new_duration)
+        return True
+
+
+@pytest.mark.parametrize("cls, said", [(FakeClient, "failed"), (FakeClientTrueResize, "did not take effect")])
+def test_a_mix_resize_kdenlive_refuses_is_a_failed_apply(tmp_path, cls, said):
+    """A size that does not fit changes nothing. Kdenlive answers False (the call failed); older builds
+    answered True, so the apply also reads the mix back. The source length is unknown to the plan, so it
+    cannot refuse first."""
+    client, backend = kdenlive(tmp_path, cls)
+    client.default_length = 80  # clip a plays 0 to 69: 10 frames after the cut; b 20 frames before it
+    assert apply_edit(backend(), pair({"duration": 16}, a_duration=70), FPS).ok
+    result = apply_edit(backend(), pair({"duration": 30}, a_duration=70), FPS)
+    assert not result.ok and said in result.summary + str(result.problems)
+    assert [d for _, d in client.mixes.values()] == [16]
+
+
+def test_deleting_the_earlier_clip_of_a_mixed_sound_pair(tmp_path):
+    """The mix and the sound mix go with clip a and its sound part: the apply removes no mix that is gone.
+    Clip b keeps its mix head on the fake until the next apply trims it (as without sound; not E30)."""
+    client, backend = with_sound(tmp_path)
+    assert apply_edit(backend(), sound_pair({"duration": 20}), FPS).ok
+    only_b = sound_pair()
+    only_b["clips"] = [dict(only_b["clips"][1], start=50)]
+    result = apply_edit(backend(), only_b, FPS)
+    assert result.ok and not client.mixes, result.summary
+    assert apply_edit(backend(), only_b, FPS).ok
+    memory = MemoryBackend(fps=FPS, audio_sources=set(client.audio_sources))
+    apply_edit(memory, only_b, FPS)
+    assert describe(backend())["clips"] == describe(memory)["clips"]
+    assert apply_edit(backend(), only_b, FPS, dry_run=True).operations == []

@@ -90,7 +90,7 @@ Seconds become frames with half-up rounding: `floor(seconds * fps + 0.5)`.
 | clip | `track` | yes | A track `id`. |
 | clip | `start` | yes | Position on the timeline (see below). |
 | clip | `duration` | yes | Time value. The clip covers `[start, start + duration)`. |
-| clip | `in` | no | Source in point, default 0. |
+| clip | `in` | no | Source in point, default 0; `"shot:3"` is the first frame of shot 3 of a video source (shots count from 0; `sources.md`). |
 | clip | `speed` | no | Default 1.0. |
 | clip | `animate` | no | Motion tracks, see `animate.md`. |
 | clip | `effects` | no | Effects in order, first applied first: blur, brightness, saturation, tint, crop, mask, fades, shaders; see `effects.md`. |
@@ -131,7 +131,7 @@ Two ways to write a variable speed (MLT's `timeremap` link; Kdenlive's time rema
 `"pitch": true` keeps the sound's pitch. `speed` with a remap, a remap and a speed lane on one clip, a remap
 on a still, and `pitch` without a remap are refused. The map must stay inside the source
 (`remap_past_source`, `remap_before_source`). When the source file exists, `validate` reads its length once
-(`sources.source_length`, cached by path and modification time) and also refuses an `in` plus duration past
+(`sources.source_length`, from the source index, cached by path, modification time and size) and also refuses an `in` plus duration past
 its end (`in_past_source`) and a mix tail the file does not have; `preflight` lists the files it could not
 read under what it did not check. Effect and motion keys count timeline frames from the clip
 start, as without a remap. A mix INTO a remapped clip is refused (`remap_mix_head`: its chain has no frames
@@ -628,7 +628,8 @@ grey = convert_shadertoy("void mainImage(out vec4 fragColor, in vec2 fragCoord) 
 grey.write("shaders")
 env = dict(os.environ, PATH=str(melt.parent) + os.pathsep + os.environ["PATH"])
 subprocess.run([str(melt), "-profile", "p320.txt", "color:0xffffffff", "out=0", *melt_args(grey),
-                "-consumer", "avformat:grey%03d.png", "vcodec=png", "pix_fmt=rgba"],
+                "-consumer", "avformat:grey%03d.png", "vcodec=png", "pix_fmt=rgba",
+                "mlt_image_format=rgba"],
                env=env, capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
 print(Image.open("grey001.png").convert("RGBA").getpixel((160, 90)))
 ```
@@ -729,10 +730,16 @@ the file is then not checked. A file with no job is checked as it is.
 `review(spec, fps, out_dir, context=None, variants=None, backend=None, subtitles=None, beats=None)` (MCP
 `review_edit`) runs, for the spec and for each variant: `validate`, the dry run of `apply_edit`, the
 preview with its contact and cut sheets at the key moments (`key_frames`: each video clip's first and
-last frame, both sides of each cut, the frame where each entrance lands and each clip's fastest move;
-at most 16, the fastest moves and landings kept first), `preflight`, and one phone sheet for all
-versions. A variant is a target size (`{"tall": (1080, 1920)}`: `reframe` makes it and its notes become
-warnings) or a spec of its own. A version that does not validate gets only its validation problems; the
+last frame, both sides of each cut, the frame where each entrance lands (`lands title`), each clip's
+fastest move, and its fastest turn and the middle of its fastest fade when they are fast; at most 16,
+the moves, turns, fades and landings kept first), `preflight`, and one phone sheet for all versions.
+"Fast" means: a turn of at least 45 degrees a second (`FAST_TURN_DEG_S`), a fade whose opacity changes
+by at least 1.0 a second (`FAST_FADE_S`, a whole fade in 1 s or less; the opacity of `animate`, not
+`fade_in` or `fade_out`). The default ease starts at twice its mean rate, so a 90 degree turn over 3 s
+or a fade over 1.5 s still counts. A variant is a target size (`{"tall": (1080, 1920)}`: `reframe` makes
+it and its notes become warnings) or a spec of its own; a variant named `main` (the name of the spec
+itself) is refused. A wrong argument (`variants`, `scale`, `max_frames`, `beats`, `subtitles`, or a spec
+that is not an object) is an error with a fix line, and nothing else runs. A version that does not validate gets only its validation problems; the
 others are still reviewed. The spec is planned against `backend` when given, a variant against an empty
 `MemoryBackend` of its own size; nothing is applied. The result has `errors`, `warnings` (each problem
 once, its `where` starting with the version's name when there are variants), `ready`, `versions` (per
@@ -920,7 +927,9 @@ There is no expression language: a value is a whole variable, `${name}` inside a
 | Write | Gives |
 |---|---|
 | `{"var": "side"}` | The value as it is, in place of any JSON value. |
-| `{"var": "side", "map": {"left": -600, "right": 600}}` | The map entry for the value (`"true"`/`"false"` for booleans). |
+| `{"var": "side", "map": {"left": -600, "right": 600}}` | The map entry for the value (`"true"`/`"false"` for booleans, `"null"` for an optional variable the mount does not give); `"*"` is the entry for any value without its own. |
+| `{"var": "frame_width", "times": 0.0625, "plus": 10}` | A number variable times `times` plus `plus` (both optional), rounded to 3 decimals. `frame_width` and `frame_height` are built in: the spec's `frame_size`, else 1920 x 1080. |
+| `"default": null` in a variable | The variable is optional: its value is null when the mount does not give it. |
 | `"${name}"` | The value as it is (same as `{"var"}`). |
 | `"Hello ${name}"` | The value as text inside the string. |
 | `"0.5s+${hold}-2f"` | In `duration`, `in`, a local `start` and `animate` times: exact seconds summed, then rounded to frames once. |
@@ -954,6 +963,28 @@ Lookup order: the spec's own `components`, then `library` (a folder of `*.json`,
 or a list of component dicts), then the built-in folder `mcp_kdenlive/edit/library`:
 `title_card` (entrance, hold, exit), `lower_third` (bar and text, staggered) and
 `beat_montage` (shots cut on consecutive beats).
+
+### The bar of `lower_third`
+
+As it comes, the bar needs no file: it is a colour clip (`color:` and `bar_color`, default
+`#1d3557`) with a rect `mask` that leaves a box in the lower left, sized for the spec's frame size:
+x 6.25 % and width 52 % of the frame width, y 76.85 % and height 12 % of the frame height (120, 830,
+998, 130 at 1920x1080). The mask's `x` slides in from `side` (by 31.25 % of the frame width), so the
+bar slides although the colour clip itself stays; in Kdenlive it is the clip's Rect mask effect, editable
+in the effect panel. The motion checks, `key_frames` and `landing_frames` read the clip's transform
+only: for them this bar does not move (no fastest move; its landing is the start of the fade-out).
+The size comes from the project's frame size, else the spec's `frame_size`, else 1920 x 1080.
+
+`bar_source` gives a picture in its place (then there is no mask, and the clip itself slides 600 px). A
+picture clip is scaled to fit the frame and centred, like every picture in a spec. So `bar_source` must
+be a picture of the frame size (1920x1080 for a 1080p spec), transparent except the bar, with the bar
+drawn where it must show: for example lower left, x 120 to 1120 and y 830 to 960. A bar picture of the
+bar's own size (1000x130) is stretched to the full width in the middle of the frame.
+
+`text_source` is a title made with `title_clip(..., box=(x, y, w, h))` with the box inside the bar, for
+example `box=(160, 850, 920, 90)` at 1920x1080. The bar and the text slide in from `side` by different
+amounts (the bar 480 or 600 px, the text 40 px), so they line up only when both have settled, 0.45 s
+after the mount starts.
 """],
     "modules": [("mcp_kdenlive.edit", ["expand", "fold", "check_component", "list_components"])],
     "sources": ["mcp_kdenlive/edit/components.py"],
@@ -1373,6 +1404,12 @@ iris = {"id": "iris", "effect": "mask",
   again, `remove_mix` takes only the mix away and both clips get their lengths back (Kdenlive
   26.12 fork; an older program deletes the clip, so the apply is rolled back with a message).
   A mix whose clip is deleted goes with it.
+- Clips with sound parts: Kdenlive's `add_mix` mixes the grouped sound parts too, but
+  `set_mix_duration` and `remove_mix` on the clip change only the clip's mix (as Kdenlive's
+  own mix panel). So `KdenliveBackend` also resizes or removes the mix of the sound part, and
+  reads `get_mix_params` back for both: a size that does not fit changes nothing, and
+  `set_mix_duration` answers False for it (builds before the fork's fix answered True). `describe` shows one mix, on the later clip; the sound parts
+  start and end with their clips.
 - Effects and motion during a mix: a clip's effects cover the whole clip, so they also apply in
   the head and tail the mix adds. Keys count from the clip's start at the cut: in the head the
   first key's value holds. Kdenlive itself moves the key at a clip's old in or out point when a
@@ -1666,6 +1703,16 @@ start; the whole 10 s three-track spec at half size 4 s. Frames are drawn at the
 scaled with PIL, because a melt consumer `width`/`height` goes through YUV (pure red 255 comes
 out 233); the video is H.264 at sides that are a multiple of 4.
 
+A loaded machine gives the same pictures, only slower, with one known exception: a picture the
+transform shrinks to a few pixels (`thin_picture`) can draw a few rows more or less from one run to
+the next (a 300 x 12 picture at scale 0.3: 1 bright row in 59 of 80 renders, 8 at once; 0 to 6 in the
+others). Every render names its image format
+(`mlt_image_format=yuv422`): without it, MLT on Windows let two threads race for the format (the
+read-ahead thread starts before the avformat consumer sets `rgb`), and beside a full test run 44
+of 720 renders of a fade drew luma 24 in place of 14; with it, 0 of 480. `render_video` uses two
+render threads, but one for a spec with a shader: with two, melt crashed in 7 of 160 such renders
+on a loaded machine (libplacebo's Vulkan device), with one in 0 of 160.
+
 `compare_with_render` gives the mean difference per frame, the worst frame and, per frame, the
 cell of a 16 x 9 grid that differs most (`boxes`, `worst_box` in render pixels: a grid cell, so
 H.264 noise does not spread it), and writes `heatmap`: the worst frame as preview, render and
@@ -1737,6 +1784,70 @@ the clip's scale on that frame. Text under 14 px (`variants.MIN_PHONE_PX`) is re
     "sources": ["mcp_kdenlive/variants.py", "mcp_kdenlive/checks/phone.py"],
 }
 
+SOURCES = {
+    "title": "Reference: the source index (`mcp_kdenlive.sources`)",
+    "intro": """
+Before an edit is written from footage, `index(paths, fps)` (MCP `index_sources`) says what each file
+holds: the streams (video size, rate, codec, pixel format; sound rate, channels, codec), the length in
+frames at the project rate, the shots, and one contact sheet with the first frame of each shot, each
+tile labelled `shot n  frame  timecode`. A folder in `paths` stands for its media files.
+
+In an edit spec, `"in": "shot:3"` starts a clip on the first frame of shot 3 of its source. Shots count
+from 0, as beats do. A shot that does not exist, a source that is not a video file, and a file that
+cannot be read are problems with a fix line (`unknown_shot`, `shot_needs_video`, `shot_unreadable`,
+`bad_shot`).
+
+| Rule | Value |
+|---|---|
+| Length | The container duration times the rate, rounded down. `validate`, the offline apply and `preflight` take every length from here. |
+| A cut | A frame whose mean RGB change from the frame before (both at 64 x 36) is at least 12 of 255 (`CUT_LEVEL`) and 4 times (`CUT_RATIO`) the median change of the 10 frames around it. A steady pan is not a cut; a change of a few levels (grey to a slightly lighter grey) is not either. |
+| Shot frames | A cut time in frames at the project rate, rounded up: the first frame of a shot never shows the shot before (a 30 fps file in a 25 fps project). |
+| Cache | Per file, while its path, modification time and size stay the same: in memory and as JSON in `MCP_KDENLIVE_SOURCE_CACHE`, else `sources` in the work folder. The sheets go there too, never beside the media. |
+| Cost | The length needs one ffprobe run; the shots decode the file once, when `shot:n` or `index` first asks; only `index` draws the sheet. |
+
+Stills, titles, colours and generators have no length and no shots. ffmpeg's own scene score is not
+used: it scores a cut from green to grey 0.04, under its usual threshold of 0.3.
+""",
+    "before": ["""
+The examples use a 3-shot test video that the first block writes with `ffmpeg` (red, green, then a
+test picture, 1 s each at 25 fps).
+
+```python runnable needs=ffmpeg
+import subprocess
+from mcp_kdenlive.audio_analysis.decode import tool
+parts = ["color=c=#c03030:s=320x180:r=25:d=1", "color=c=#30c030:s=320x180:r=25:d=1", "testsrc2=s=320x180:r=25:d=1"]
+args = [tool("ffmpeg"), "-v", "error", "-y"]
+for p in parts:
+    args += ["-f", "lavfi", "-i", p]
+subprocess.run(args + ["-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1[v]", "-map", "[v]", "-pix_fmt", "yuv420p",
+                       "shots.mp4"], check=True)
+print("written")
+```
+"""],
+    "modules": [("mcp_kdenlive.sources", ["index", "index_text", "shots", "shot_start", "source_length", "probe",
+                                          "find_cuts", "cache_dir", "SourceIndex", "SourceInfo"])],
+    "sources": ["mcp_kdenlive/sources.py"],
+    "examples": {
+        "index": ("""
+from mcp_kdenlive.sources import index, index_text
+ix = index(["shots.mp4"], 25, sheet=False)
+print(index_text(ix))
+""", "ffmpeg"),
+        "shot_start": ("""
+from mcp_kdenlive.edit import validate
+spec = {"tracks": [{"id": "V1", "kind": "video"}],
+        "clips": [{"id": "b", "source": "shots.mp4", "track": "V1", "start": 0, "duration": 10, "in": "shot:2"},
+                  {"id": "c", "source": "shots.mp4", "track": "V1", "start": 10, "duration": 10, "in": "shot:5"}]}
+for p in validate(spec, 25):
+    print(p.code, p.where, "|", p.fix)
+""", "ffmpeg"),
+        "find_cuts": """
+from mcp_kdenlive.sources import find_cuts
+print(find_cuts([0.0] * 10 + [40.0] + [0.0] * 10), find_cuts([0.0] + [30.0] * 20))
+""",
+    },
+}
+
 PAGES = {
     "edit-spec.md": EDIT_SPEC,
     "animate.md": ANIMATE,
@@ -1752,5 +1863,6 @@ PAGES = {
     "kinetic.md": KINETIC,
     "preview.md": PREVIEW,
     "variants.md": VARIANTS,
+    "sources.md": SOURCES,
     "ease-table.md": EASES,
 }

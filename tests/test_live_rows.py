@@ -23,7 +23,7 @@ from mcp_kdenlive.vector.render import _melt  # noqa: E402
 
 needs_melt = pytest.mark.skipif(not _melt(None).exists(), reason="needs melt")
 
-FAKE_CANNOT = {"live_effects": set(), "live_mixes": {37}, "live_titles": {50}, "live_speed": {68}, "live_smoke": set()}
+FAKE_CANNOT = {"live_effects": set(), "live_mixes": set(),"live_titles": {50}, "live_speed": {68}, "live_smoke": set()}
 
 
 def named_rows() -> dict[int, set[str]]:

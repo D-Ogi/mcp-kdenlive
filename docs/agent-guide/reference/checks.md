@@ -82,10 +82,16 @@ the file is then not checked. A file with no job is checked as it is.
 `review(spec, fps, out_dir, context=None, variants=None, backend=None, subtitles=None, beats=None)` (MCP
 `review_edit`) runs, for the spec and for each variant: `validate`, the dry run of `apply_edit`, the
 preview with its contact and cut sheets at the key moments (`key_frames`: each video clip's first and
-last frame, both sides of each cut, the frame where each entrance lands and each clip's fastest move;
-at most 16, the fastest moves and landings kept first), `preflight`, and one phone sheet for all
-versions. A variant is a target size (`{"tall": (1080, 1920)}`: `reframe` makes it and its notes become
-warnings) or a spec of its own. A version that does not validate gets only its validation problems; the
+last frame, both sides of each cut, the frame where each entrance lands (`lands title`), each clip's
+fastest move, and its fastest turn and the middle of its fastest fade when they are fast; at most 16,
+the moves, turns, fades and landings kept first), `preflight`, and one phone sheet for all versions.
+"Fast" means: a turn of at least 45 degrees a second (`FAST_TURN_DEG_S`), a fade whose opacity changes
+by at least 1.0 a second (`FAST_FADE_S`, a whole fade in 1 s or less; the opacity of `animate`, not
+`fade_in` or `fade_out`). The default ease starts at twice its mean rate, so a 90 degree turn over 3 s
+or a fade over 1.5 s still counts. A variant is a target size (`{"tall": (1080, 1920)}`: `reframe` makes
+it and its notes become warnings) or a spec of its own; a variant named `main` (the name of the spec
+itself) is refused. A wrong argument (`variants`, `scale`, `max_frames`, `beats`, `subtitles`, or a spec
+that is not an object) is an error with a fix line, and nothing else runs. A version that does not validate gets only its validation problems; the
 others are still reviewed. The spec is planned against `backend` when given, a variant against an empty
 `MemoryBackend` of its own size; nothing is applied. The result has `errors`, `warnings` (each problem
 once, its `where` starting with the version's name when there are variants), `ready`, `versions` (per
@@ -345,7 +351,7 @@ The review as text: the summary, the sheets per version, the key frames, then ev
 key_frames(spec: dict, fps: float, context: dict | None = None, frame_size: tuple[int, int] | None = None, max_frames: int = 16) -> dict[int, list[str]]
 ```
 
-Frame: reasons. Starts and last frames of video clips, both sides of each cut, landings and the fastest move of each clip; at most `max_frames`, the most telling kept first.
+Frame: reasons. Starts and last frames of video clips, both sides of each cut, landings and the fastest move, the fastest turn and the middle of the fastest fade of each clip (a turn and a fade only when fast: `FAST_TURN_DEG_S`, `FAST_FADE_S`); at most `max_frames`, the most telling kept first.
 
 ### `Review`
 
@@ -366,6 +372,13 @@ Text in braces is filled in at run time.
 | `bad_range` | kdenlive_render.py | Set out_point to the first frame NOT rendered, after in_point. |
 | `bad_time` | motion.py | Set {where}.{name} to a time such as 50 or '2s'. |
 | `bad_type` | motion.py | Pass a list of objects such as {'kind': 'appearsBy', 'clip': 'title', 'by': '2s'}. |
+| `bad_type` | review.py | Name each variant with a word such as 'tall'. |
+| `bad_type` | review.py | Pass variants as an object: a name to [width, height] or to a spec, such as {'tall': [1080, 1920]}. |
+| `bad_type` | review.py | Set beats to a list of frame numbers, such as [0, 12, 24], or leave it out. |
+| `bad_type` | review.py | Set max_frames to the most key frames to render, such as 16. |
+| `bad_type` | review.py | Set scale to a part of the frame size, such as 0.5. |
+| `bad_type` | review.py | Set subtitles to a list of subtitle file paths, such as ['captions.srt'], or leave it out. |
+| `bad_type` | review.py | Set {where} to [width, height] in pixels, such as [1080, 1920], or to a spec. |
 | `bad_value` | motion.py | Set {where}.{name} to a number from {bound}. |
 | `ends_late` | motion.py | Shorten '{clip['id']}' by {end - by} frames or move it {end - by} frames earlier. |
 | `file_exists` | kdenlive_render.py | Pass overwrite=true to replace it, or choose a new file name. |
@@ -392,6 +405,7 @@ Text in braces is filled in at run time.
 | `render_refused` | kdenlive_render.py | Fix what Kdenlive names (path, preset, range, an empty timeline), then render again. |
 | `render_timeout` | kdenlive_render.py | Wait longer (preflight with render_path waits again), or abort it with abort_render_job. |
 | `render_unavailable` | kdenlive_render.py | Update kdenlive-api and Kdenlive to the fork build with scripting contract 5. |
+| `reserved_name` | review.py | Rename the variant 'main', for example to 'wide' or 'tall'. |
 | `silence` | technical.py | Check the audio tracks at {a}-{b}s: a muted track, a gap or a clip without sound. |
 | `silent_render` | preflight.py | If the film should have sound, check muted tracks and clips without sound; otherwise render without audio. |
 | `still_moving` | motion.py | End the animation of '{clip['id']}' by timeline frame {after} (it moves until frame {last}), or set {where}.after to {last} or later. |

@@ -377,7 +377,7 @@ def check_motion(spec: dict, assertions: list[dict], fps: float, frame_size: tup
     from ..edit.positions import resolve_positions
     listed = [(f"assertions[{i}]", a) for i, a in enumerate(assertions)]
     if has_components(spec):
-        expanded, _ = expand(spec, library, fps=fps, context=context)
+        expanded, _ = expand(spec, library, fps=fps, context=context, frame_size=frame_size)
         resolved, _ = resolve_positions(expanded, fps, context)
         for j, a in enumerate(mount_assertions(spec, resolved, library, fps)):
             mount = a.pop("_mount")

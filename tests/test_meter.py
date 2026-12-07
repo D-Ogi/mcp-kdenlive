@@ -1,7 +1,7 @@
 """Tests for mcp_kdenlive.audio_analysis.meter on generated drum patterns.
 
 Needs ffmpeg/ffprobe on PATH and numpy; skipped without them. Files go to AUDIO_TMP
-(default F:/kdenlive-work/tmp/audio).
+(default: a folder in the test run's own temp folder, so two runs at once never share it).
 """
 
 import os
